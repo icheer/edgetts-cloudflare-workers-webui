@@ -21,7 +21,7 @@ function setStudio(enabled) {
 }
 
 function partSummary(part) {
-  const name = catalog.find(v => v.id === part.voice)?.name.split('（')[0] || part.voice;
+  const name = voiceInfo(part.voice)?.name || part.voice;
   return name + ' · ' + labels[part.style] + ' · ' + part.gap + ' ms';
 }
 
@@ -49,9 +49,21 @@ function partOptions() {
   $('partStyle').disabled = list.length === 1;
   partExpression();
 }
+$('partLanguage').oninput = () => {
+  const id = partVoice();
+  fillVoices($('partVoice'), id, $('partLanguage').value);
+  if (id !== partVoice()) partOptions();
+};
 $('partVoice').onchange = $('partCustom').oninput = partOptions;
 $('partStyle').onchange = partExpression;
 $('partCancel').onclick = () => $('partDialog').close();
+
+function partParams() {
+  return {
+    voice: partVoice(), speed: $('partSpeed').valueAsNumber, pitch: $('partPitch').valueAsNumber,
+    style: $('partStyle').value, style_degree: $('partDegree').disabled ? 1 : $('partDegree').valueAsNumber
+  };
+}
 
 function editPart(name, line) {
   const base = script.cast.get(name);
@@ -59,12 +71,11 @@ function editPart(name, line) {
   $('partHeading').textContent = line ? name + ' · 第 ' + (line.index + 1) + ' 句' : name + ' · 角色设置';
   $('partHint').textContent = line ? '只修改这句，其余设置继续跟随角色。' + line.content.slice(0, 80) :
     '应用到该角色的台词。已单独调整的参数会保留。';
-  const voices = new Map(catalog.map(v => [v.id, v.name]));
-  for (const id of favorites) if (!voices.has(id)) voices.set(id, id);
-  $('partVoice').replaceChildren(...[...voices].map(([id, name]) => new Option(name, id)),
-    new Option('自定义音色 ID…', 'custom'));
-  $('partVoice').value = voices.has(part.voice) ? part.voice : 'custom';
-  $('partCustom').value = voices.has(part.voice) ? '' : part.voice;
+  $('partLanguage').value = '';
+  fillVoices($('partVoice'), part.voice, '');
+  const custom = $('partVoice').value !== part.voice;
+  if (custom) $('partVoice').value = 'custom';
+  $('partCustom').value = custom ? part.voice : '';
   partOptions();
   $('partStyle').value = part.style;
   $('partSpeed').value = part.speed;
@@ -95,11 +106,7 @@ function editPart(name, line) {
       $('partCustom').setCustomValidity('请输入有效的音色 ID');
       return $('partCustom').reportValidity();
     }
-    apply({
-      voice: partVoice(), speed: $('partSpeed').valueAsNumber, pitch: $('partPitch').valueAsNumber,
-      style: $('partStyle').value, style_degree: $('partDegree').disabled ? 1 : $('partDegree').valueAsNumber,
-      gap: $('partGap').valueAsNumber
-    });
+    apply({ ...partParams(), gap: $('partGap').valueAsNumber });
   };
   $('partDialog').showModal();
 }

@@ -1,21 +1,6 @@
-// Edge TTS · v4.0.0 · Cloudflare Module Worker
+// Edge TTS · v4.1.0 · Cloudflare Module Worker
 // @include text.js
-// OpenAI 语音映射到 Microsoft 语音（13 个官方 voice 全覆盖）
-const OPENAI_VOICE_MAP = {
-  alloy: 'zh-CN-YunyangNeural', // 中性流畅   -> 云扬（专业新闻男声）
-  ash: 'zh-CN-YunxiNeural', // 清晰专业   -> 云希（阳光清晰男声）
-  ballad: 'zh-CN-XiaohanNeural', // 柔和抒情   -> 晓涵（柔美知性女声）
-  cedar: 'zh-CN-XiaoqiuNeural', // 沉稳自然   -> 晓秋（成熟沉稳女声）
-  coral: 'zh-CN-XiaoxiaoNeural', // 温暖亲切   -> 晓晓（温柔亲切女声）
-  echo: 'zh-CN-liaoning-XiaobeiNeural', // 磁性深沉   -> 晓北（磁性东北女声）
-  fable: 'zh-CN-YunjianNeural', // 表现力强   -> 云健（激情演讲男声）
-  marin: 'zh-CN-XiaoyanNeural', // 清新明亮   -> 晓颜（清新活泼女声）
-  nova: 'zh-CN-XiaoyiNeural', // 活泼年轻   -> 晓伊（活泼年轻女声）
-  onyx: 'zh-CN-YunzeNeural', // 低沉有力   -> 云泽（低沉厚重男声）
-  sage: 'zh-CN-XiaoxuanNeural', // 冷静理性   -> 晓萱（冷静理性女声）
-  shimmer: 'zh-CN-XiaoruiNeural', // 轻柔细腻   -> 晓睿（轻柔细腻女声）
-  verse: 'zh-CN-XiaomoNeural' // 多变表现力 -> 晓墨（多变富表现力女声）
-};
+// @include voices.js
 
 const FORMATS = {
   mp3: ['audio-24khz-48kbitrate-mono-mp3', 'audio/mpeg'],
@@ -155,12 +140,15 @@ export default {
           headers: { 'Content-Type': 'text/html;charset=UTF-8', 'Cache-Control': 'no-cache', 'Referrer-Policy': 'no-referrer' }
         });
       }
-      const methods = { '/v1/models': 'GET', '/v1/audio/speech': 'POST' };
+      const methods = { '/v1/models': 'GET', '/v1/voices': 'GET', '/v1/audio/speech': 'POST' };
       if (!methods[path]) throw new ApiError(404, '未找到接口', null, 'not_found');
       if (request.method !== methods[path]) throw new ApiError(405, '请求方法错误', null, 'method_not_allowed');
       if (!key && !anonymous) throw new ApiError(503, '服务尚未配置 API_KEY', null, 'not_configured');
       if (key && request.headers.get('Authorization') !== 'Bearer ' + key) {
         throw new ApiError(401, '请检查 API Key', null, 'invalid_api_key');
+      }
+      if (path === '/v1/voices') {
+        return Response.json({ object: 'list', data: catalog }, { headers: CORS });
       }
       if (path === '/v1/models') {
         const ids = ['tts-1', 'tts-1-hd', ...Object.keys(OPENAI_VOICE_MAP).map(id => 'tts-1-' + id)];

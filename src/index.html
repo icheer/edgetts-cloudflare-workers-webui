@@ -626,7 +626,18 @@
     .form-group, .slider-group input { min-width: 0; }
     .hint { color: var(--text-muted); font-size: .82rem; margin: .5rem 0; }
     .hint:empty { display: none; }
-    .voice-row { display: grid; grid-template-columns: 1fr 1.5fr auto auto; gap: .55rem; }
+    .voice-filters, .voice-row { display: grid; gap: .55rem; }
+    .voice-filters { grid-template-columns: minmax(0,1fr) minmax(0,2fr); margin-bottom: .55rem; }
+    .voice-filters > * { min-width: 0; }
+    .voice-row { grid-template-columns: minmax(0,1fr) auto auto; }
+    .voice-heading { display: flex; align-items: center; justify-content: space-between; }
+    .voice-heading label { margin: 0; }
+    .probe-note { overflow-wrap: anywhere; }
+    .probe-note[data-state="error"] { color: var(--error); }
+    .probe-note[data-state="ok"] { color: var(--success); }
+    #curlDialog textarea { font: .82rem/1.6 monospace; min-height: 32vh; margin: .75rem 0; }
+    #curlDialog .book-row { justify-content: space-between; }
+    #curlNote { flex: 1; }
     .voice-row > * { min-width: 0; }
     .voice-row .btn { padding: .7rem .9rem; }
     .grid-layout > div { min-width: 0; }
@@ -656,7 +667,11 @@
       .grid-layout { grid-template-columns: repeat(2,minmax(0,1fr)); }
       #expression > :last-child { grid-column: 1 / -1; }
       #expression:has(#roleGroup[hidden]) > :first-child { grid-column: 1 / -1; }
-      .voice-row input, .voice-row select { grid-column: span 2; }
+      .voice-row select { grid-column: span 2; }
+      .voice-filters { grid-template-columns: 42% minmax(0, 1fr); }
+      .voice-filters > * { padding-left: .6rem; }
+      #language { padding-right: 1.65rem; background-position: right .5rem center; }
+      #partForm .voice-filters { grid-template-columns: minmax(0,1fr); }
       .version { display: none; }
       .btn { padding: .85rem .6rem; }
     }
@@ -756,7 +771,7 @@
           <h1>TTS 语音合成</h1>
           <p>基于 Microsoft Edge TTS · 兼容 OpenAI 格式</p>
         </div>
-        <span class="version">v4.0</span>
+        <span class="version">v4.1</span>
       </header>
       <div class="page-body">
         <div class="workspace-tools">
@@ -768,7 +783,21 @@
           <input id="fileInput" type="file" accept=".txt,.md,.markdown,.csv,.tsv,.mp3" multiple hidden>
           <button class="book-action" id="importFile">导入文件</button>
           <button class="book-action" id="historyOpen">本机历史</button>
+          <button class="book-action" id="curlOpen" title="复制当前配置和朗读稿，密钥使用环境变量">复制 cURL</button>
         </div>
+        <dialog id="curlDialog" aria-labelledby="curlHeading">
+          <div class="book-row">
+            <strong id="curlHeading">合成请求 · cURL</strong>
+            <button class="book-action" id="curlClose">关闭</button>
+          </div>
+          <p class="hint">命令包含朗读稿。请在终端设置 TTS_API_KEY，匿名服务可省略。适用于 Bash 和 zsh。</p>
+          <select id="curlPart" aria-label="选择合成请求"></select>
+          <textarea id="curlText" aria-label="合成命令" readonly spellcheck="false"></textarea>
+          <div class="book-row">
+            <span class="hint" id="curlNote" role="status"></span>
+            <button class="btn btn-generate" id="curlCopy">复制命令</button>
+          </div>
+        </dialog>
         <dialog id="historyDialog" aria-labelledby="historyHeading">
           <div class="book-row">
             <strong id="historyHeading" style="margin-right:auto">本机历史</strong>
@@ -782,7 +811,15 @@
           <form id="partForm">
             <strong id="partHeading"></strong>
             <p class="hint" id="partHint"></p>
-            <label>音色<select id="partVoice"></select></label>
+            <div class="voice-heading">
+              <label for="partVoice">音色</label>
+              <button type="button" class="book-action" id="partCheck">检测音色</button>
+            </div>
+            <div class="voice-filters">
+              <select id="partLanguage" aria-label="筛选角色音色语言"></select>
+              <select id="partVoice"></select>
+            </div>
+            <p class="hint probe-note" id="partCheckNote" role="status">检测会使用当前设置合成一句固定短句。</p>
             <input type="text" id="partCustom" aria-label="自定义音色 ID" placeholder="微软音色 ID" maxlength="128" hidden>
             <div class="book-row">
               <label>表达风格<select id="partStyle"></select></label>
@@ -856,93 +893,21 @@
         </div>
         <div id="globalSpeech">
         <div class="form-group">
-          <label for="voice">音色</label>
+          <div class="voice-heading">
+            <label for="voice">音色</label>
+            <button class="book-action" id="voiceCheck">检测音色</button>
+          </div>
+          <div class="voice-filters">
+            <select id="language" aria-label="筛选音色语言"></select>
+            <input id="search" aria-label="搜索音色" placeholder="搜索音色、ID 或别名" type="text">
+          </div>
           <div class="voice-row">
-            <input id="search" aria-label="搜索音色" placeholder="搜索名称或语言" type="text">
-            <select id="voice">
-              <!-- 普通话女声 · 按热门程度排序 -->
-              <optgroup label="普通话 · 女声">
-                <option value="zh-CN-XiaoxiaoNeural">晓晓（多风格 · 最热门）</option>
-                <option value="zh-CN-XiaoyiNeural">晓伊（活泼）</option>
-                <option value="zh-CN-XiaochenNeural">晓辰（开朗）</option>
-                <option value="zh-CN-XiaohanNeural">晓涵（轻松）</option>
-                <option value="zh-CN-XiaorouNeural">晓柔（温柔）</option>
-                <option value="zh-CN-XiaoyanNeural">晓颜（专业）</option>
-                <option value="zh-CN-XiaoqiuNeural">晓秋（沉稳）</option>
-                <option value="zh-CN-XiaozhenNeural">晓甄（激情）</option>
-                <option value="zh-CN-XiaomengNeural">晓梦（甜美清新）</option>
-                <option value="zh-CN-XiaomoNeural">晓墨（多变表现力）</option>
-                <option value="zh-CN-XiaoruiNeural">晓睿（年长）</option>
-                <option value="zh-CN-XiaoshuangNeural">晓双（儿童）</option>
-                <option value="zh-CN-XiaoyouNeural">晓悠（儿童）</option>
-              </optgroup>
-              <!-- 普通话男声 · 按热门程度排序 -->
-              <optgroup label="普通话 · 男声">
-                <option value="zh-CN-YunyangNeural">云扬（专业 · 最热门）</option>
-                <option value="zh-CN-YunxiNeural">云希（阳光）</option>
-                <option value="zh-CN-YunjianNeural">云健（激情）</option>
-                <option value="zh-CN-YunjieNeural">云杰（自然随性）</option>
-                <option value="zh-CN-YunfengNeural">云枫（沉稳磁性）</option>
-                <option value="zh-CN-YunhaoNeural">云皓（阳光活力）</option>
-                <option value="zh-CN-YunzeNeural">云泽（浑厚）</option>
-                <option value="zh-CN-YunyeNeural">云野（豪迈粗犷）</option>
-                <option value="zh-CN-YunxiaNeural">云夏（儿童）</option>
-              </optgroup>
-              <!-- 地方方言 -->
-              <optgroup label="地方方言">
-                <option value="zh-CN-liaoning-XiaobeiNeural">晓北（辽宁 · 女）</option>
-                <option value="zh-CN-liaoning-YunbiaoNeural">云彪（辽宁 · 男）</option>
-                <option value="zh-CN-shaanxi-XiaoniNeural">晓妮（陕西 · 女）</option>
-                <option value="zh-CN-henan-YundengNeural">云登（河南 · 男）</option>
-                <option value="zh-CN-shandong-YunxiangNeural">云翔（山东 · 男）</option>
-                <option value="zh-CN-sichuan-YunxiNeural">云希（四川 · 男）</option>
-                <option value="zh-CN-guangxi-YunqiNeural">云琦（广西 · 男）</option>
-              </optgroup>
-              <!-- 台湾普通话 -->
-              <optgroup label="台湾普通话">
-                <option value="zh-TW-HsiaoChenNeural">曉臻（女）</option>
-                <option value="zh-TW-HsiaoYuNeural">曉雨（女）</option>
-                <option value="zh-TW-YunJheNeural">雲哲（男）</option>
-              </optgroup>
-              <!-- 粤语 -->
-              <optgroup label="粤语（香港）">
-                <option value="zh-HK-HiuMaanNeural">曉曼（女）</option>
-                <option value="zh-HK-HiuGaaiNeural">曉佳（女）</option>
-                <option value="zh-HK-WanLungNeural">雲龍（男）</option>
-              </optgroup>
-              <!-- 英文女声 -->
-              <optgroup label="英文 · 女声 (en-US)">
-                <option value="en-US-JennyNeural">Jenny（最热门）</option>
-                <option value="en-US-AriaNeural">Aria</option>
-                <option value="en-US-MichelleNeural">Michelle</option>
-                <option value="en-US-MonicaNeural">Monica</option>
-                <option value="en-US-NancyNeural">Nancy</option>
-                <option value="en-US-SaraNeural">Sara</option>
-                <option value="en-US-AmberNeural">Amber</option>
-                <option value="en-US-AshleyNeural">Ashley</option>
-                <option value="en-US-CoraNeural">Cora</option>
-                <option value="en-US-ElizabethNeural">Elizabeth</option>
-                <option value="en-US-JaneNeural">Jane</option>
-                <option value="en-US-AnaNeural">Ana（儿童）</option>
-              </optgroup>
-              <!-- 英文男声 -->
-              <optgroup label="英文 · 男声 (en-US)">
-                <option value="en-US-GuyNeural">Guy（最热门）</option>
-                <option value="en-US-DavisNeural">Davis</option>
-                <option value="en-US-ChristopherNeural">Christopher</option>
-                <option value="en-US-EricNeural">Eric</option>
-                <option value="en-US-RogerNeural">Roger</option>
-                <option value="en-US-SteffanNeural">Steffan</option>
-                <option value="en-US-BrandonNeural">Brandon</option>
-                <option value="en-US-JasonNeural">Jason</option>
-                <option value="en-US-TonyNeural">Tony</option>
-                <option value="en-US-JacobNeural">Jacob</option>
-              </optgroup>
-            </select>
+            <select id="voice"></select>
             <button class="btn btn-generate" id="favorite" aria-pressed="false">☆ 收藏</button>
             <button class="btn btn-download" id="listen">试听音色</button>
           </div>
           <p class="hint" id="voiceHint"></p>
+          <p class="hint probe-note" id="voiceCheckNote" role="status"></p>
           <input id="custom" type="text" placeholder="输入微软音色 ID，例如 ja-JP-NanamiNeural" aria-label="自定义音色 ID" hidden>
         </div>
         <div class="grid-layout">
@@ -1039,12 +1004,17 @@
   </div>
   <script>
     // @include text.js
+    // @include voices.js
     // @include reading.js
     // @include studio.js
     // @include library.js
     // @include app.js
     // @include book.js
     // @include cast.js
+    // @include tools.js
+    setupCurl();
+    setupVoiceCheck(false);
+    setupVoiceCheck(true);
   </script>
 </body>
 </html>

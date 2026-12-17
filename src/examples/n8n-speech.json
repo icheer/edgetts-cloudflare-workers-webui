@@ -1,0 +1,51 @@
+{
+  "name": "Edge TTS · 文字合成 MP3",
+  "active": false,
+  "nodes": [
+    {
+      "id": "302cefb5-e72d-4d53-b6bd-6c415658ed56",
+      "name": "手动运行",
+      "type": "n8n-nodes-base.manualTrigger",
+      "typeVersion": 1,
+      "position": [0, 0],
+      "parameters": {}
+    },
+    {
+      "id": "d52ea97b-10ee-4c86-a94c-9b52c9182282",
+      "name": "朗读内容",
+      "type": "n8n-nodes-base.set",
+      "typeVersion": 3.4,
+      "position": [240, 0],
+      "parameters": {
+        "mode": "raw",
+        "jsonOutput": "{\n  \"input\": \"你好，这是一次语音合成测试。\",\n  \"voice\": \"zh-CN-XiaoxiaoNeural\",\n  \"style\": \"cheerful\",\n  \"speed\": 1.05\n}",
+        "options": {}
+      }
+    },
+    {
+      "id": "24bfe82c-0433-43c9-9dec-07f6d8de6984",
+      "name": "合成 MP3",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [480, 0],
+      "parameters": {
+        "method": "POST",
+        "url": "https://your-worker.example.com/v1/audio/speech",
+        "authentication": "genericCredentialType",
+        "genericAuthType": "httpHeaderAuth",
+        "sendBody": true,
+        "contentType": "json",
+        "specifyBody": "json",
+        "jsonBody": "={{ JSON.stringify({ input: $json.input, voice: $json.voice, style: $json.style, speed: $json.speed }) }}",
+        "options": {
+          "response": { "response": { "responseFormat": "file", "outputPropertyName": "audio" } }
+        }
+      }
+    }
+  ],
+  "connections": {
+    "手动运行": { "main": [[{ "node": "朗读内容", "type": "main", "index": 0 }]] },
+    "朗读内容": { "main": [[{ "node": "合成 MP3", "type": "main", "index": 0 }]] }
+  },
+  "settings": { "executionOrder": "v1" }
+}

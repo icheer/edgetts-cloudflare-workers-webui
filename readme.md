@@ -1,16 +1,19 @@
-# Edge TTS WebUI · v4.0
+# Edge TTS WebUI
 
-在 Cloudflare Workers 上部署自己的语音合成网页和 OpenAI 兼容语音接口。一个 [workers.js](workers.js) 同时提供网页和 API，无需 KV、数据库或外部前端 CDN。
+Edge TTS WebUI 是一款基于微软 Edge TTS 的文字转语音工具。你可以在浏览器里制作视频旁白、把文章做成有声书，或给播客台本里的不同角色配音。
 
-[Fork 本仓库](https://github.com/icheer/edgetts-cloudflare-workers-webui/fork) · [部署指南](#部署) · [配音台本示例](#配音台本)
+配音时可以逐句试听，单独调整语速、音调和情绪。**改一句，只需重录这一句**，其余录音可以继续使用。
 
-- **先试听再生成**　搜索、收藏 57 个预置中英文音色，也可填写微软音色 ID。选中一小段文字试听，未选中时用统一示例句对比声音。
-- **控制表达**　调节语速、音调、停顿，部分普通话音色还可选择风格、强度和角色。
-- **先核对朗读稿**　预览清理后的正文，按需去掉 Markdown、网址、表情、引用和指定词，或开启原文模式。
-- **分段朗读**　导入 TXT 或 Markdown，按章生成与下载 MP3，点击已生成的段落开始跟读。改一段只需重做那一段。
-- **配音台本**　给不同角色分配声音，同一角色也能逐句改变情绪。单句试听、局部重录，导出整期 MP3、台词字幕和分句录音。
-- **本机续做**　手动保存文稿和音频，再从浏览器历史中打开。长文合成遇到中断，可跳过已经完成的段落。
-- **快速合成自动分批**　网页按顺序请求各批音频，可边合成边播放、停止生成、下载完整 MP3。
+项目部署在 Cloudflare Workers 上，同时提供网页和兼容 OpenAI 的语音合成 API，方便给聊天应用、阅读器或自动化工作流添加朗读功能。
+
+[部署指南](#部署) · [配音台本示例](#配音台本) · [API 文档](#api) · [音色目录](#音色目录) · [第三方接入](#第三方接入)
+
+## 使用场景
+
+- **视频旁白**　从 58 个中英文音色中选一个，或输入自定义音色 ID。选中一句话对比不同声音，调好语速和停顿后生成整段 MP3。
+- **有声书**　导入 TXT 或 Markdown，按章生成和下载。用读音词典指定人名、地名的读法，保存到本机后可以下次接着做。
+- **多人播客**　按“角色名：台词”写对话，给每个角色指定声音。同一个角色也能逐句变换语气。完成后可导出整期 MP3、分句录音、文字稿和 SRT/VTT 字幕。
+- **应用接入**　用 `GET /v1/voices` 查询音色和表达风格，用 `POST /v1/audio/speech` 合成语音。也可以从网页复制 cURL 命令，或导入 [n8n 工作流](src/examples/n8n-speech.json)。
 
 项目基于 [samni728 的原版](https://github.com/samni728/edgetts-cloudflare-workers-webui) 修改。语音合成依赖微软在线服务，音色、风格和可用性可能变化。合成时文稿会经过你指定的 Worker 和微软，请勿提交不适合发送给这些服务的内容。
 
@@ -64,16 +67,23 @@
 
 **旧版无密钥用户请留意**，从 v3 起默认关闭未配置的 API。推荐设置密钥，确需公开使用再显式开启匿名模式。
 
-网页默认只在本机记忆常用设置与收藏。密钥和草稿可分别勾选保存，使用浏览器明文存储。更换服务地址会清空密钥输入框。
+网页默认在本机记忆常用设置、收藏与最近使用的音色 ID。密钥和草稿可分别勾选保存，使用浏览器明文存储。更换服务地址会清空密钥输入框。
 
 在同一浏览器、同一站点升级时，网页会把 `edge_tts_v3` 下的设置迁移到固定键 `edge_tts_settings`，写入成功后才删除旧键。本机历史和音频独立保存在 IndexedDB 中，不受这次迁移影响。“清除本地数据”会同时删除新旧设置、草稿和全部本机历史，请先备份重要作品。
 
 ## 使用网页
 
+### 选择与检测音色
+
+- 在音色下拉框按语言筛选。快速合成和长文朗读支持搜索，例如输入 `sage` 可找到晓萱。配音台本的角色设置和单句设置也可以筛选语言。
+- 成功试听或合成后，浏览器会记住最近使用的 5 个不同音色。已收藏的音色优先列在“我的收藏”，其余列在“最近使用”。
+- 点“检测音色”会按当前音色和表达参数发出一次固定短句合成请求，显示 MP3 校验结果和耗时。检测不发送编辑框文字，不应用读音词典，也不覆盖已有录音。检测期间可取消。收到音频只能证明该次请求成功，风格是否符合预期请通过试听判断。
+- 点“复制 cURL”可在 Bash 或 zsh 中复现当前的普通 MP3 请求。单次请求直接复制，多批次、长文和台本可选其中一段。命令包含实际朗读稿和发声参数，受保护的服务使用环境变量 `TTS_API_KEY`。分享命令前请检查文稿内容。剪贴板不可用时可手动复制。
+
 ### 快速合成
 
 - **试听**　选中文本后点“试听选段”。试听不会覆盖上一次完整合成的下载文件。
-- **风格和角色**　选择“晓晓”可试用多种情绪。选择“云希”“晓墨”或“云野”，再选一种非自然风格，可调整角色。可选项参考[微软音色能力表](https://learn.microsoft.com/zh-cn/azure/ai-services/speech-service/language-support?tabs=tts)，当前服务实际支持范围可能更小。
+- **风格和角色**　选择“晓晓”或 Jenny 可试用多种情绪。选择普通话的“云希”“晓墨”“云野”或“云泽”，再选一种非自然风格，可调整角色。可选项参考[微软音色能力表](https://learn.microsoft.com/zh-cn/azure/ai-services/speech-service/language-support?tabs=tts)，当前服务实际支持范围可能更小。
 - **停顿**　在光标位置插入 0.01 至 20 秒的停顿，例如 `<break time="0.5s"/>`。原文模式仍会解析合法的停顿标签。其他 XML 标签会作为普通文字转义。
 - **流式播放**　检查“预览朗读稿”，再选“流式生成”。不支持 MP3 流式播放的浏览器会自动回退。生成期间请保持页面打开，点击“停止生成”会取消当前任务。网页在内存中保存音频，特长稿件建议分章处理。
 
@@ -123,6 +133,7 @@
 | 方法和路径 | 用途 |
 |---|---|
 | `GET /v1/models` | 返回兼容模型名称和别名，不调用微软 |
+| `GET /v1/voices` | 项目扩展，返回预置音色和能力，不调用微软 |
 | `POST /v1/audio/speech` | 提交 JSON，成功时返回音频二进制 |
 
 以下示例假设已在本地环境变量中设置 `TTS_API_KEY`，请将服务地址换成自己的域名。
@@ -145,6 +156,34 @@ curl --fail-with-body "$TTS_BASE_URL/v1/audio/speech" \
     "stream": true
   }' --output speech.mp3
 ```
+
+### 音色目录
+
+`GET /v1/voices` 与合成接口采用相同的鉴权设置。返回 `{"object":"list","data":[...]}`，与网页共用[预置目录](src/voices.js)，不包含个人收藏或自定义 ID。目录不会实时探测微软服务。
+
+```bash
+# 使用 jq 列出支持 cheerful 风格的音色 ID 和名称
+curl --fail-with-body "$TTS_BASE_URL/v1/voices" \
+  -H "Authorization: Bearer $TTS_API_KEY" |
+  jq -r '.data[] | select(.styles | index("cheerful")) | [.id, .name] | @tsv'
+```
+
+例如，`data` 中的晓伊记录如下。
+
+```json
+{
+  "id": "zh-CN-XiaoyiNeural",
+  "name": "晓伊",
+  "label": "晓伊（活泼）",
+  "locale": "zh-CN",
+  "gender": "Female",
+  "aliases": ["nova"],
+  "styles": ["affectionate", "angry", "cheerful", "disgruntled", "embarrassed", "fearful", "gentle", "sad", "serious"],
+  "roles": []
+}
+```
+
+合成时将 `id` 或任一别名填入 `voice`。语言和地区见 `locale`，方言保留完整地区标识。所有音色均可选择默认的 `general`，`styles` 只列出额外风格。`roles` 为空时省略 `role` 即可。
 
 ### 请求参数
 
@@ -192,6 +231,19 @@ PCM 和 WAV 使用 24 kHz、16 位、小端、单声道。Opus 使用 WebM 容�
 - 普通模式单次音频上限为 32 MiB。长文建议用流式 MP3。网络中断时已发出的数据无法撤回，客户端需要处理读流失败。
 - 错误以 `error.message`、`error.code`、`error.param` 返回。400 请检查参数和音色，401 检查密钥，429 稍后重试。503 请先看错误消息确认是否已配置服务。上游暂时不可用时可改用晓晓和自然风格测试。
 
+## 第三方接入
+
+### n8n
+
+1. 下载 [n8n 工作流 JSON](src/examples/n8n-speech.json)，在 n8n 的工作流菜单选择 **Import from File**。模板默认停用，包含手动触发、朗读内容、合成 MP3 三个节点。
+2. 在“合成 MP3”节点将 URL 改为自己的 `https://你的域名/v1/audio/speech`。为受保护的服务创建 **Header Auth** 凭据，名称填 `Authorization`，值填 `Bearer 你的密钥`。匿名部署可将 Authentication 改为 None。
+3. 在“朗读内容”中修改 `input`、`voice`、`style` 和 `speed`，执行工作流。输出的 MP3 位于 `binary.audio`，下游节点的二进制输入字段填 `audio`。
+4. 接入已有工作流时，可以把提供这些字段的节点直接连到“合成 MP3”。手动搭建请将 [HTTP Request](https://docs.n8n.io/integrations/builtin/core-nodes/n8n-nodes-base.httprequest/) 的响应格式设为 File，输出字段设为 `audio`。导出分享前检查节点中是否包含密钥或私有文稿。
+
+### OpenAI WebUI Lite
+
+在 [OpenAI WebUI Lite 的 TTS 代理](https://github.com/icheer/openai-webui-lite/blob/main/worker.js#L807-L853) 所在服务设置 `TTS_API_BASE=https://你的域名`，另用 Secret 设置 `TTS_API_KEY`。代理会自行拼接 `/v1/audio/speech`，服务地址只填域名。重新部署后，在“TTS 语音”中选择 `coral`（晓晓）或 `ash`（云希），语速和音调先用 1.0，再点 AI 回复下方的“朗读”。
+
 ## 开发与验证
 
 使用 Node.js 22.12+ 或 24，无需安装项目依赖。从仓库根目录执行以下命令。
@@ -202,6 +254,8 @@ node src/deploy.js --check  # 确认产物与源码一致
 node --test src/tests/*.mjs # 使用模拟上游运行回归测试
 ```
 
-修改 [Worker 逻辑](src/worker.js)、[共享文本规则](src/text.js)、[页面](src/index.html)、[交互脚本](src/app.js)、[长文朗读](src/book.js)、[分段和导出](src/reading.js)、[台本与字幕](src/studio.js)、[角色面板](src/cast.js) 或 [本机存储](src/library.js) 后请重新构建。构建会把共享逻辑同时嵌入浏览器和 Worker。
+修改 [Worker 逻辑](src/worker.js)、[共享文本规则](src/text.js)、[音色目录](src/voices.js)、[页面](src/index.html)、[交互脚本](src/app.js)、[检测与 cURL](src/tools.js)、[长文朗读](src/book.js)、[分段和导出](src/reading.js)、[台本与字幕](src/studio.js)、[角色面板](src/cast.js) 或 [本机存储](src/library.js) 后请重新构建。构建会把共享逻辑同时嵌入浏览器和 Worker。
+
+[GitHub Actions](.github/workflows/test.yml) 在推送、拉取请求和手动运行时使用 Node.js 22 和 24 检查提交的 `workers.js` 与源码是否一致，并运行测试。整个流程无需部署密钥，也不会发布 Worker。
 
 使用 Wrangler 时，在 `src` 目录运行 `npx wrangler@4 deploy --dry-run` 检查构建。需本地调试时，可将 `.dev.vars.example` 复制成 `.dev.vars` 并设置测试密钥，再运行 `npx wrangler@4 dev`。本地调试实际合成仍会调用微软服务。

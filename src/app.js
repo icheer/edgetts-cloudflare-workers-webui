@@ -14,7 +14,9 @@ function status(message, type = 'info') {
 
 const saved = preferences.load();
 const settings = saved ?? {};
-const favorites = new Set(Array.isArray(settings.favorites) ? settings.favorites : []);
+const savedIds = list => Array.isArray(list) ? list.filter(v => typeof v === 'string' && validVoice.test(v)) : [];
+const favorites = new Set(savedIds(settings.favorites));
+let recent = savedIds(settings.recent).slice(0, 5);
 const fields = ['speed', 'pitch', 'voice', 'custom', 'style', 'role', 'degree', 'raw', ...Object.keys(CLEANING)];
 function formValues(includeText) {
   const data = {};
@@ -27,7 +29,7 @@ function formValues(includeText) {
   return data;
 }
 function save() {
-  const data = { ...formValues($('rememberText').checked), favorites: [...favorites], baseUrl: $('baseUrl').value };
+  const data = { ...formValues($('rememberText').checked), favorites: [...favorites], recent, baseUrl: $('baseUrl').value };
   if ($('rememberKey').checked) data.apiKey = $('apiKey').value;
   if ($('rememberText').checked) data.text = input.value;
   try { preferences.write(data); }
@@ -68,25 +70,10 @@ $('forget').onclick = async () => {
   } catch { status('无法访问浏览器存储', 'error'); }
 };
 
-const catalog = [...$('voice').options].map(o => ({
-  id: o.value, name: o.text, group: o.parentNode.label
-}));
-const styles = {
-  Xiaoxiao: 'affectionate angry assistant calm chat cheerful customerservice excited fearful friendly gentle lyrical newscast poetry-reading sad serious sorry whispering',
-  Xiaoyi: 'affectionate angry cheerful disgruntled embarrassed fearful gentle sad serious',
-  Xiaohan: 'affectionate angry calm cheerful disgruntled embarrassed fearful gentle sad serious',
-  Xiaomo: 'affectionate angry calm cheerful depressed disgruntled embarrassed envious fearful gentle sad serious',
-  Xiaomeng: 'chat', Xiaorui: 'angry calm fearful sad', Xiaoshuang: 'chat',
-  Xiaozhen: 'angry cheerful disgruntled fearful sad serious',
-  Yunxi: 'angry assistant chat cheerful depressed disgruntled embarrassed fearful narration-relaxed newscast sad serious',
-  Yunyang: 'customerservice narration-professional newscast-casual',
-  Yunjian: 'angry cheerful depressed disgruntled documentary-narration narration-relaxed sad serious sports-commentary sports-commentary-excited',
-  Yunfeng: 'angry cheerful depressed disgruntled fearful sad serious',
-  Yunxia: 'angry calm cheerful fearful sad',
-  Yunye: 'angry calm cheerful disgruntled embarrassed fearful sad serious'
-};
 const labels = {
-  general: '自然', affectionate: '深情', angry: '生气', assistant: '助手', calm: '平静', chat: '聊天',
+  'chat-casual': '随性聊天', livecommercial: '直播带货', 'advertisement-upbeat': '活力广告',
+  hopeful: '充满希望', shouting: '喊叫', terrified: '惊恐', unfriendly: '冷淡', empathetic: '共情',
+  'newscast-formal': '正式播报', general: '自然', affectionate: '深情', angry: '生气', assistant: '助手', calm: '平静', chat: '聊天',
   cheerful: '愉快', customerservice: '客服', depressed: '低落', disgruntled: '不满', embarrassed: '尴尬',
   envious: '羡慕', excited: '兴奋', fearful: '害怕', friendly: '友好', gentle: '温柔', lyrical: '抒情',
   newscast: '新闻播报', 'poetry-reading': '诗歌朗诵', sad: '悲伤', serious: '严肃', sorry: '歉意',
@@ -102,8 +89,7 @@ function voiceId() {
 }
 
 function styleList(id) {
-  const name = /^zh-CN-(\w+)Neural$/.exec(id)?.[1];
-  return ['general', ...(Object.hasOwn(styles, name) ? styles[name].split(' ') : [])];
+  return ['general', ...(voiceInfo(id)?.styles || [])];
 }
 
 function updateVoice(reset = true) {
@@ -113,10 +99,8 @@ function updateVoice(reset = true) {
   $('favorite').textContent = favorites.has(id) ? '★ 已收藏' : '☆ 收藏';
   $('favorite').setAttribute('aria-pressed', String(favorites.has(id)));
   if (!reset) return;
-  const name = /^zh-CN-(\w+)Neural$/.exec(id)?.[1];
   const list = styleList(id);
-  const roles = name === 'Yunxi' ? ['Boy', 'Narrator', 'YoungAdultMale'] :
-    ['Xiaomo', 'Yunye'].includes(name) ? Object.keys(labels).filter(k => /^[A-Z]/.test(k) && k !== 'Narrator') : [];
+  const roles = voiceInfo(id)?.roles || [];
   $('expression').hidden = list.length === 1;
   $('roleGroup').hidden = !roles.length;
   $('style').replaceChildren(...list.map(v => new Option(labels[v], v)));
@@ -124,38 +108,68 @@ function updateVoice(reset = true) {
   updateStyle();
 }
 
-function renderVoices(selected) {
-  const query = $('search').value.toLowerCase().trim();
-  const all = [...catalog];
-  for (const id of favorites) {
-    if (!catalog.some(v => v.id === id)) all.push({ id, name: id, group: '自定义' });
-  }
-  const groups = new Map();
-  for (const v of all) {
-    if (![v.name, v.id, v.group].join(' ').toLowerCase().includes(query)) continue;
-    const name = favorites.has(v.id) ? '我的收藏' : v.group;
-    if (!groups.has(name)) {
-      const group = document.createElement('optgroup');
-      group.label = name;
-      groups.set(name, group);
-    }
-    groups.get(name).append(new Option(v.name, v.id));
-  }
-  const select = $('voice');
-  select.replaceChildren(...groups.values());
-  if (groups.has('我的收藏')) select.prepend(groups.get('我的收藏'));
-  $('voiceHint').textContent = groups.size ? '选中输入框中的文字可试听选段，未选中时使用示例句。' : '没有匹配项，可输入完整的音色 ID。';
-  select.append(new Option('自定义音色 ID…', 'custom'));
-  if ([...select.options].some(o => o.value === selected)) select.value = selected;
-  updateVoice(select.value !== selected);
+const voiceById = new Map(catalog.map(v => [v.id, v]));
+const voiceInfo = id => voiceById.get(Object.hasOwn(OPENAI_VOICE_MAP, id) ? OPENAI_VOICE_MAP[id] : id);
+const languages = {
+  'zh-CN': '普通话', dialect: '地方方言', 'zh-TW': '台湾普通话', 'zh-HK': '粤语（香港）', 'en-US': '英文'
+};
+for (const select of [$('language'), $('partLanguage')]) {
+  select.add(new Option('全部语言', ''));
+  for (const [id, name] of Object.entries(languages)) select.add(new Option(name, id));
 }
 
-$('search').oninput = () => renderVoices($('voice').value);
+// 两种编辑器使用同一套语言、搜索与收藏规则。自定义 ID 始终可以手工输入。
+function fillVoices(select, selected, language, query = '') {
+  const groups = new Map();
+  const ids = new Set([...favorites, ...recent, ...voiceById.keys()]);
+  for (const id of ids) {
+    const v = voiceInfo(id);
+    const locale = v?.locale || id.slice(0, id.lastIndexOf('-'));
+    const lang = locale.startsWith('zh-CN-') ? 'dialect' : locale;
+    if (language && language !== lang) continue;
+    const gender = v?.gender === 'Male' ? '男声' : '女声';
+    const group = v ? languages[lang] + (['zh-CN', 'en-US'].includes(lang) ? ' · ' + gender : '') : '自定义';
+    if (![v?.label, id, group, ...(v?.aliases || [])].join(' ').toLowerCase().includes(query)) continue;
+    const name = favorites.has(id) ? '我的收藏' : recent.includes(id) ? '最近使用' : group;
+    if (!groups.has(name)) {
+      const opt = document.createElement('optgroup');
+      opt.label = name;
+      groups.set(name, opt);
+    }
+    const label = v?.id === id ? v.label : id;
+    groups.get(name).append(new Option(label, id));
+  }
+  select.replaceChildren(...groups.values(), new Option('自定义音色 ID…', 'custom'));
+  if ([...select.options].some(o => o.value === selected)) select.value = selected;
+  return groups.size > 0;
+}
+
+function renderVoices(selected) {
+  const found = fillVoices($('voice'), selected, $('language').value, $('search').value.toLowerCase().trim());
+  $('voiceHint').textContent = found ? '选中文字可试听选段。检测仅发送固定短句，会消耗一次合成请求。' : '没有匹配项，可输入完整的音色 ID。';
+  updateVoice($('voice').value !== selected);
+}
+
+// 每次任务只更新一次下拉框与偏好设置，避免长台本每切换角色就重写整份草稿。
+function rememberVoices(ids) {
+  if (!ids.length) return;
+  const next = [...new Set([...ids.slice().reverse(), ...recent])].slice(0, 5);
+  if (next.length === recent.length && next.every((id, i) => id === recent[i])) return;
+  recent = next;
+  renderVoices($('voice').value);
+  save();
+}
+
+$('language').oninput = () => {
+  $('search').value = '';
+  renderVoices(voiceId());
+};
+$('search').oninput = () => renderVoices(voiceId());
 $('voice').onchange = () => updateVoice();
 $('custom').oninput = () => updateVoice();
 $('favorite').onclick = () => {
   const id = voiceId();
-  if (!/^[a-zA-Z0-9][\w.:-]{0,127}$/.test(id)) return status('请输入有效音色 ID', 'error');
+  if (!validVoice.test(id)) return status('请输入有效音色 ID', 'error');
   if (favorites.has(id)) favorites.delete(id);
   else favorites.add(id);
   renderVoices($('voice').value);
@@ -224,12 +238,17 @@ $('pause').onclick = () => {
   save();
 };
 
-function apiConfig() {
+function speechUrl() {
   const url = new URL($('baseUrl').value.trim() || location.origin);
   const local = url.protocol === 'http:' && ['localhost', '127.0.0.1', '[::1]'].includes(url.hostname);
   if ((url.protocol !== 'https:' && !local) ||
       url.username || url.password || url.search || url.hash) throw new Error('请使用 HTTPS 服务地址');
   url.pathname = url.pathname.replace(/\/+$/, '').replace(/\/v1$/, '') + '/v1/audio/speech';
+  return url;
+}
+
+function apiConfig() {
+  const url = speechUrl();
   const headers = { 'Content-Type': 'application/json' };
   const key = $('apiKey').value.trim();
   if (key) headers.Authorization = 'Bearer ' + key;
@@ -325,7 +344,7 @@ async function requestSpeech({ url, headers }, params, text, stream, signal) {
   if (!res.ok) {
     if (res.status === 401) $('settings').open = true;
     const data = await res.json().catch(() => null);
-    throw new Error(data?.error?.message || '请求失败，HTTP ' + res.status);
+    throw new Error('HTTP ' + res.status + ' · ' + (data?.error?.message || '请求失败'));
   }
   return res;
 }
@@ -409,6 +428,7 @@ async function generate(stream, preview = false) {
       $('download').download = 'tts-' + Date.now() + '.mp3';
       $('download').hidden = false;
     }
+    rememberVoices([voice]);
     if (!live) showPlayer(blobUrl);
     $('download').textContent = preview ? '下载上次生成的 MP3' : '下载 MP3';
     status(preview ? '试听已就绪' : '合成完成，可播放或下载', 'success');

@@ -21,7 +21,7 @@ let position = { index: 0, seconds: 0 };
 let planError = '', failed = -1, saving = false;
 
 function busy(value) {
-  for (const id of ['quickMode', 'bookMode', 'studioMode', 'importFile', 'historyOpen', 'quickSave', 'editor', 'chapter']) {
+  for (const id of ['quickMode', 'bookMode', 'studioMode', 'importFile', 'historyOpen', 'curlOpen', 'quickSave', 'editor', 'chapter']) {
     $(id).disabled = value;
   }
   $('bookStop').hidden = !bookJob;
@@ -320,14 +320,18 @@ async function persistBook() {
   projectId = project.id;
 }
 
+function segmentParams(segment) {
+  return { ...(inStudio ? rawSpeech() : speechParams()), chunk_size: 1000, ...segment.params };
+}
+
 async function runBook(one) {
   if (active || bookJob || saving) return;
   const job = new AbortController();
+  const usedVoices = [];
   let current;
   let message, error = false;
   try {
     const api = apiConfig();
-    const params = { ...(inStudio ? rawSpeech() : speechParams()), chunk_size: 1000 };
     player.pause();
     stopReading();
     bookJob = job;
@@ -340,12 +344,14 @@ async function runBook(one) {
       current = s;
       note('正在生成第 ' + (s.index + 1) + ' 段…');
       const signal = AbortSignal.any([job.signal, AbortSignal.timeout(105000)]);
-      const response = await requestSpeech(api, { ...params, ...s.params }, s.text, false, signal);
+      const params = segmentParams(s);
+      const response = await requestSpeech(api, params, s.text, false, signal);
       const blob = await response.blob();
       if (!blob.size) throw new Error('收到空音频');
       if (inStudio) await inspectClip(blob);
       job.signal.throwIfAborted();
       clips.set(s.key, blob);
+      usedVoices.push(params.voice);
       if (projectId) {
         try {
           await library.append(projectId, s.key, blob);
@@ -368,6 +374,7 @@ async function runBook(one) {
     }
   } finally {
     bookJob = null;
+    rememberVoices(usedVoices);
     busy(false);
     note(message, error);
   }
@@ -454,7 +461,7 @@ $('quickSave').onclick = () => saveRecord(true);
 $('saveBook').onclick = () => saveRecord(false);
 
 function restoreForm(form) {
-  $('search').value = '';
+  $('search').value = $('language').value = '';
   $('custom').value = form.custom || '';
   renderVoices(form.voice);
   if ($('voice').value !== form.voice) {

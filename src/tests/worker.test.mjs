@@ -42,7 +42,7 @@ test('单文件内嵌网页，脚本完整、无外部库、密钥不出现在�
   const { worker } = await setup(t);
   const html = await (await worker.fetch(new Request(origin), env)).text();
   assert.match(html, /data-access="protected"/);
-  assert.equal(html.match(/<option value=/g).length, 57);
+  assert.match(html, /id="language"/);
   assert.doesNotMatch(html, /local-test|@include|<script src/);
   new Script(html.match(/<script>([\s\S]*)<\/script>/)[1]);
 });
@@ -178,4 +178,53 @@ test('接近预算上限时重试也不能超过 50 次外部请求', async t =>
   assert.equal(res.status, 502);
   assert.equal([...attempts.values()].filter(n => n === 2).length, 9);
   assert.ok(calls.auth + calls.audio.length <= 50);
+});
+
+test('音色目录与模型接口共享鉴权，支持预检且不请求微软', async t => {
+  const { worker, calls } = await setup(t);
+  const get = (bindings, init) => worker.fetch(new Request(origin + '/v1/voices', init), bindings);
+  assert.equal((await get({})).status, 503);
+  assert.equal((await get(env)).status, 401);
+  assert.equal((await get({ ...env, ALLOW_ANONYMOUS: 'true' })).status, 401);
+  assert.equal((await get(env, { method: 'OPTIONS' })).status, 204);
+  assert.equal((await get(env, { method: 'POST' })).status, 405);
+  const anon = await get({ ALLOW_ANONYMOUS: 'true' });
+  assert.equal(anon.status, 200);
+  assert.equal(anon.headers.get('Access-Control-Allow-Origin'), '*');
+  const auth = await get(env, { headers: { Authorization: 'Bearer local-test' } });
+  assert.equal(auth.status, 200);
+  assert.deepEqual(await auth.json(), await anon.json());
+  assert.deepEqual(calls, { auth: 0, audio: [] });
+});
+
+test('网页与 API 共享 58 个音色，保留全部模型别名与角色能力', async t => {
+  const { worker, calls, send } = await setup(t);
+  const get = path => worker.fetch(new Request(origin + path), { ALLOW_ANONYMOUS: 'true' });
+  const { data, object } = await (await get('/v1/voices')).json();
+  assert.equal(object, 'list');
+  assert.equal(data.length, 58);
+  const byId = new Map(data.map(v => [v.id, v]));
+  assert.equal(byId.size, data.length);
+  const html = await (await get('/')).text();
+  const browserSource = html.match(/<script>([\s\S]*)<\/script>/)[1];
+  const directory = new Script(browserSource.slice(0, browserSource.indexOf('const OPENAI_VOICE_MAP')) +
+    '\nJSON.stringify(catalog)').runInNewContext();
+  assert.deepEqual(JSON.parse(directory), data);
+  for (const v of data) {
+    assert.ok(v.name && v.id.startsWith(v.locale + '-'));
+    assert.ok(['Female', 'Male'].includes(v.gender));
+    for (const list of [v.aliases, v.styles, v.roles]) assert.equal(new Set(list).size, list.length);
+  }
+  assert.ok(byId.get('zh-CN-XiaoxiaoNeural').styles.includes('cheerful'));
+  assert.ok(byId.get('zh-CN-YunxiNeural').roles.includes('Boy'));
+  assert.deepEqual(byId.get('zh-CN-sichuan-YunxiNeural').roles, []);
+  assert.ok(byId.get('en-US-JennyNeural').styles.includes('friendly'));
+  assert.deepEqual(byId.get('zh-CN-XiaoxuanNeural').aliases, ['sage']);
+  const aliases = data.flatMap(v => v.aliases.map(alias => [alias, v.id]));
+  const models = await (await get('/v1/models')).json();
+  assert.deepEqual(aliases.map(([alias]) => 'tts-1-' + alias).sort(), models.data.slice(2).map(m => m.id));
+  for (const [voice, id] of aliases) {
+    assert.equal((await send({ input: 'test', voice })).status, 200);
+    assert.ok(calls.audio.at(-1).body.includes('<voice name="' + id + '">'));
+  }
 });
