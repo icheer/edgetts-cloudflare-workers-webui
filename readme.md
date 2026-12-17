@@ -1,183 +1,142 @@
-# 高性能 Edge TTS Cloudflare Worker 代理
+# Edge TTS WebUI · v3.0
 
-这是一个部署在 Cloudflare Workers 上的高性能文本转语音（TTS）代理服务。它巧妙地将微软 Edge 强大且自然的语音合成服务，封装成了一个兼容 OpenAI API 格式的接口。这使得开发者可以无缝地将各种现有应用对接到这个免费、高质量的 TTS 服务上。
+在 Cloudflare Workers 上部署自己的语音合成网页和 OpenAI 兼容语音接口。一个 [workers.js](workers.js) 同时提供网页和 API，无需 KV、数据库或外部前端 CDN。
 
-项目包含两个核心文件：
+[![Deploy to Cloudflare](https://deploy.workers.cloudflare.com/button)](https://deploy.workers.cloudflare.com/?url=https://github.com/icheer/edgetts-cloudflare-workers-webui/tree/master/src)
 
-1.  `workers.js`: 部署在 Cloudflare 上的核心服务脚本。
-2.  `webui.html`: 一个功能完备的本地网页，用于方便地测试和调用服务。
+- **先试听再生成**　搜索、收藏 57 个预置中英文音色，也可填写微软音色 ID。选中一小段文字试听，未选中时用统一示例句对比声音。
+- **控制表达**　调节语速、音调、停顿，部分普通话音色还可选择风格、强度和角色。
+- **先核对朗读稿**　预览清理后的正文，按需去掉 Markdown、网址、表情、引用和指定词，或开启原文模式。
+- **长文自动分批**　网页按顺序请求各批音频，可边合成边播放、停止生成、下载完整 MP3。
 
----
+项目基于 [samni728 的原版](https://github.com/samni728/edgetts-cloudflare-workers-webui) 修改。语音合成依赖微软在线服务，音色、风格和可用性可能变化。合成时文稿会经过你指定的 Worker 和微软，请勿提交不适合发送给这些服务的内容。
 
-## ✨ 功能亮点
+## 部署
 
-- **🚀 OpenAI 兼容**: 完全模拟 OpenAI 的 `/v1/audio/speech` 接口，可被官方的 OpenAI SDK 或任何现有工具直接调用。
-- **🗣️ 高质量音色**: 利用微软 Edge TTS 提供的多种自然、流畅的神经网络语音。
-- ** STREAMING**: 支持**流式**和**标准**（非流式）两种响应模式，流式响应可极大降低长文本的首次播放延迟。
-- **🧠 智能文本清理**: 内置强大的“文本清理流水线”，可自动处理从 PDF 或网页复制的杂乱文本：
-  - 移除 Markdown 格式。
-  - 移除 Emoji 表情符号。
-  - 移除 URL 链接。
-  - 移除论文或文档中的引用标记数字（如 `...文本 1.`），同时保留有意义的数字（如年份、数量）。
-  - 移除所有多余的空格和硬换行，确保中文听感自然连贯。
-  - 支持自定义关键词过滤。
-- **🎛️ 灵活的参数配置**: 支持通过 API 请求动态调整所有核心参数，包括音色、语速、音调、分块大小、并发数以及所有清理选项。
-- **🌐 零依赖部署**: 脚本完全自包含，无需配置 KV、队列等任何外部服务，部署过程极其简单。
-- **💻 便捷的测试工具**: 提供一个功能丰富的 `webui.html`，让用户无需编写任何代码即可测试所有功能。
+### 方式一 · 一键部署
 
----
+按钮已指定本仓库的 [src](src) 子目录，无需提前 Fork 或手动选择目录。按 [Cloudflare 的部署流程](https://developers.cloudflare.com/workers/platform/deploy-buttons/)，Cloudflare 会将这个子目录的内容复制到你 GitHub 账号下的新仓库，作为新仓库的根目录。
 
-## 🚀 它是如何工作的？
+1. 点上方 **Deploy to Cloudflare**，登录 Cloudflare，按提示授权 GitHub 并确认新仓库名称。
+2. 将 `API_KEY` 设为自己生成的随机长字符串，然后部署。若页面未提示填写，请在部署后进入 Worker 的“设置 → 变量和机密”，添加同名 Secret 并重新部署。
+3. 打开生成的 Worker 域名，在“API 配置与隐私”里输入同一密钥，点击“试听音色”验证。
 
-这个 Worker 脚本扮演了一个智能“中间人”的角色。
+如果想保留完整仓库并跟进上游更新，可以先 Fork，再在 Cloudflare 控制台连接自己的 Fork，将构建根目录设为 `src`。不想关联 GitHub 可直接使用方式二。
 
-1.  **接收请求**: 它接收一个格式与 OpenAI TTS API 完全相同的 `POST` 请求。
-2.  **文本预处理**: 它会立即运行强大的文本清理流水线，对输入的文本进行净化，以达到最佳的听感。
-3.  **智能决策**: 它会快速预估处理这段文本所需的资源。
-    - **短文本**: 如果文本长度在安全范围内，它会采用最高效的“直接同步模式”进行处理。
-    - **超长文本**: 如果文本长度可能触发 Cloudflare 的平台限制，它会自动启用“自我调节机制”，重新计算并调整分块策略，以保证任务 100%成功。
-4.  **分块与并发**: 它将处理好的文本分割成多个小块，并根据您指定的并发数，分批次地向微软 Edge TTS 服务器发起请求。
-5.  **返回结果**:
-    - **标准模式**: 等待所有音频块返回，拼接成一个完整的 MP3 文件后一次性返回。
-    - **流式模式**: 在收到第一个音频块时就立即开始向客户端发送数据，实现低延迟播放。
+### 方式二 · 手动粘贴单文件
 
----
+1. 在 Cloudflare 控制台打开 **Workers 和 Pages**，创建一个 Worker。
+2. 打开编辑器，用 [workers.js 原始内容](https://raw.githubusercontent.com/icheer/edgetts-cloudflare-workers-webui/master/workers.js) 完整替换默认脚本。不要单独粘贴 `src/worker.js`。
+3. 在 Worker 的设置中找到 **变量和机密**，新增类型为 **Secret** 的 `API_KEY`，保存并部署。
+4. 访问 Worker 首页。输入密钥，选择音色，点击“试听音色”检查能否正常合成。
 
-## 部署指南
+### 从旧版升级
 
-部署这个服务非常简单，只需要几分钟。
+替换部署脚本并保留原来的 `API_KEY`。若旧网页仍被浏览器缓存，请强制刷新。
 
-### 准备工作
+| 配置 | 访问行为 |
+|---|---|
+| 已配置非空 `API_KEY` | API 必须提供对应的 Bearer 密钥，优先于匿名设置 |
+| 无密钥，且文本变量 `ALLOW_ANONYMOUS` 设为 `true` | 任何能访问该地址的人都可以调用 API 并消耗你的额度 |
+| 两者均未配置 | 首页可访问，API 返回 503 并提示配置 |
 
-- 一个 Cloudflare 账户（免费版即可）。
+**旧版无密钥用户请留意**，v3 默认关闭未配置的 API。推荐设置密钥，确需公开使用再显式开启匿名模式。
 
-### 步骤一：创建 Cloudflare Worker
+网页默认只在本机记忆常用设置与收藏。密钥和草稿可分别勾选保存，使用浏览器明文存储。旧版已保存的数据不会自动删除，升级后建议先备份草稿，再点“清除本地数据”移除新旧记录。更换服务地址会清空密钥输入框。
 
-1.  登录到您的 Cloudflare 仪表板。
-2.  在左侧菜单中，找到并点击 **Workers 和 Pages**。
-3.  点击 **创建应用程序** -> **创建 Worker**。
-4.  为您的 Worker 指定一个独特的名称（例如 `my-edge-tts-proxy`），这将成为您 URL 的一部分。
-5.  点击 **部署**。
+## 使用网页
 
-### 步骤二：配置 Worker
+- **试听**　选中文本后点“试听选段”。试听不会覆盖上一次完整合成的下载文件。
+- **风格和角色**　选择“晓晓”可试用多种情绪。选择“云希”“晓墨”或“云野”，再选一种非自然风格，可调整角色。可选项参考[微软音色能力表](https://learn.microsoft.com/zh-cn/azure/ai-services/speech-service/language-support?tabs=tts)，当前服务实际支持范围可能更小。
+- **停顿**　在光标位置插入 0.01 至 20 秒的停顿，例如 `<break time="0.5s"/>`。原文模式仍会解析合法的停顿标签。其他 XML 标签会作为普通文字转义。
+- **长文**　检查“预览朗读稿”，再选“流式生成”。不支持 MP3 流式播放的浏览器会自动回退。生成期间请保持页面打开，点击“停止生成”会取消当前任务。网页在内存中保存音频，特长稿件建议分章处理。
 
-1.  Worker 创建成功后，点击 **配置 Worker** 按钮。
-2.  **粘贴代码**: 在左侧的编辑器中，删除所有现有代码，然后将 `workers.js` 文件的**全部内容**复制并粘贴进去。
-3.  **添加密钥**:
-    - 在右侧，选择 **设置** -> **变量**。
-    - 在“环境变量”下的 **机密变量** 部分，点击 **添加机密变量**。
-    - **变量名称**: 输入 `API_KEY`
-    - **机密值**: 输入一个您自己设定的、足够复杂的密码（例如 `sk-my-super-secret-key-12345`）。这个值将是您调用 API 时的凭证。
-    - 点击 **加密**。
+## API
 
-### 步骤三：部署
+网页的服务地址可以填 Worker 域名或带 `/v1` 的地址。使用 OpenAI SDK 时，将 `base_url` 设为 `https://你的域名/v1`。已有工具若会自行拼接 `/v1/audio/speech`，只填域名即可。
 
-1.  完成以上配置后，返回代码编辑器页面。
-2.  点击右上角的 **保存并部署** 按钮。
+| 方法和路径 | 用途 |
+|---|---|
+| `GET /v1/models` | 返回兼容模型名称和别名，不调用微软 |
+| `POST /v1/audio/speech` | 提交 JSON，成功时返回音频二进制 |
 
-恭喜！您的 TTS 代理服务现在已经全球可用了。您的 API 地址就是 Worker 页面上显示的 `https://<您的Worker名称>.<您的子域>.workers.dev`。
-
-### 步骤四：使用 Web UI
-
-~~1.  将 `webui.html` 文件保存到您的本地电脑上。~~
-~~2.  用您的浏览器（如 Chrome, Safari）直接打开这个 HTML 文件。~~
-1.  用浏览器访问上方的`https://<您的Worker名称>.<您的子域>.workers.dev`，即可使用webui了（本仓库中的`webui.html`没有实际用途，仅用于归档，因为它的全部内容实际已经在`worker.js`里有一份了）。
-2.  在页面的“API 配置”部分，填入您的 Worker URL 和您刚才设置的 API Key。
-3.  现在，您可以尽情测试所有功能了！
-
----
-
-## 🛠️ API 使用指南
-
-### 端点
-
-`POST https://<您的Worker名称>.<您的子域>.workers.dev/v1/audio/speech`
-
-### 认证
-
-使用 `Bearer Token` 认证方式。将您的 API Key 放在 `Authorization` 请求头中。
-
-`Authorization: Bearer YOUR_API_KEY`
-
-### 请求体参数 (`JSON`)
-
-| 参数 (Parameter)            | 类型 (Type) | 默认值 (Default)         | 描述 (Description)                                                    |
-| --------------------------- | ----------- | ------------------------ | --------------------------------------------------------------------- |
-| `model`                     | `string`    | `"tts-1"`                | 模型 ID。支持 `tts-1`, `tts-1-hd`，或映射的音色如 `tts-1-alloy`。     |
-| `input`                     | `string`    | **必需**                 | 需要转换为语音的文本。**支持任意长度**。                              |
-| `voice`                     | `string`    | `"zh-CN-XiaoxiaoNeural"` | 直接指定微软的音色名称。当 `model` 参数未被映射时生效。               |
-| `speed`                     | `number`    | `1.0`                    | 语速。范围从 0.25 到 2.0。                                            |
-| `pitch`                     | `number`    | `1.0`                    | 音调。                                                                |
-| `stream`                    | `boolean`   | `false`                  | 是否使用流式响应。设为 `true` 可极大降低长文本的首次延迟。            |
-| `concurrency`               | `number`    | `10`                     | 并发请求数。控制同时向微软服务器发送多少个文本块请求。                |
-| `chunk_size`                | `number`    | `300`                    | 文本分块大小（字符数）。Worker 会根据平台限制自动调整此值以确保成功。 |
-| `cleaning_options`          | `object`    | `{...}`                  | 一个包含文本清理开关的对象。                                          |
-| `├ remove_markdown`         | `boolean`   | `true`                   | 是否移除 Markdown 格式。                                              |
-| `├ remove_emoji`            | `boolean`   | `true`                   | 是否移除 Emoji。                                                      |
-| `├ remove_urls`             | `boolean`   | `true`                   | 是否移除 URL。                                                        |
-| `├ remove_line_breaks`      | `boolean`   | `true`                   | 是否移除所有空格和换行符。                                            |
-| `├ remove_citation_numbers` | `boolean`   | `true`                   | 是否智能移除论文引用标记。                                            |
-| `├ custom_keywords`         | `string`    | `""`                     | 自定义要移除的关键词，以逗号分隔。                                    |
-
-### cURL 示例
-
-#### 1. 标准请求
+以下示例假设已在本地环境变量中设置 `TTS_API_KEY`，请将服务地址换成自己的域名。
 
 ```bash
-curl --location 'https://<YOUR_WORKER_URL>/v1/audio/speech' \
---header 'Authorization: Bearer YOUR_API_KEY' \
---header 'Content-Type: application/json' \
---data '{
-    "model": "tts-1-alloy",
-    "input": "你好，这是一个标准的语音合成请求。"
-}' \
---output standard.mp3
-```
+TTS_BASE_URL='https://your-worker.example.com'
+curl --fail-with-body "$TTS_BASE_URL/v1/models" \
+  -H "Authorization: Bearer $TTS_API_KEY"
 
-#### 2. 流式请求 (用于长文本)
-
-```bash
-curl --location 'https://<YOUR_WORKER_URL>/v1/audio/speech' \
---header 'Authorization: Bearer YOUR_API_KEY' \
---header 'Content-Type: application/json' \
---data '{
-    "model": "tts-1-nova",
-    "input": "这是一个流式请求的示例，对于较长的文本，你能更快地听到声音的开头部分。",
+curl --fail-with-body "$TTS_BASE_URL/v1/audio/speech" \
+  -H "Authorization: Bearer $TTS_API_KEY" \
+  -H 'Content-Type: application/json' \
+  -d '{
+    "model": "tts-1",
+    "voice": "zh-CN-XiaoxiaoNeural",
+    "input": "你好。<break time=\"500ms\"/>今天过得怎么样？",
+    "style": "cheerful",
+    "style_degree": 1.2,
+    "speed": 1.05,
     "stream": true
-}' \
---output streaming.mp3
+  }' --output speech.mp3
 ```
 
-#### 3. 使用高级过滤选项
+### 请求参数
+
+| 参数 | 默认值 | 说明 |
+|---|---|---|
+| `input` | 必填 | 非空字符串，清理后仍须有内容 |
+| `model` | `tts-1` | 兼容 `tts-1-hd` 与 `tts-1-音色别名`，模型名不决定音质 |
+| `voice` | `zh-CN-XiaoxiaoNeural` | 微软音色 ID 或下表别名 |
+| `speed` / `pitch` | `1` / `1` | 语速 0.25–2，音调 0.5–1.5 |
+| `style` / `role` | `general` / 空 | 风格与角色，例如云希的 `cheerful` 和 `Boy` |
+| `style_degree` | `1` | 风格强度 0.01–2，也接受 `styleDegree` |
+| `response_format` | `mp3` | 支持组合见下表 |
+| `stream` | `false` | 项目扩展。设为 `true` 时按序输出音频字节 |
+| `chunk_size` | `300` | 每段 64–2000 个 UTF-16 代码单元，优先在标点和词界切分 |
+| `concurrency` | `4` | 接受 1–10 的整数，实际最多同时预取 6 段 |
+| `raw` | `false` | 设为 `true` 跳过文本清理，仍去除首尾空白 |
+| `cleaning_options` | 见下文 | 可只覆盖个别选项 |
+
+清理选项 `remove_markdown`、`remove_emoji`、`remove_urls`、`remove_line_breaks` 和 `remove_citation_numbers` 默认均为 `true`。引用清理匹配 `[1]`、`【2】` 等标记，普通数值会保留。可用 `custom_keywords` 指定要移除的词，用中英文逗号分隔，最多 500 字符。Markdown 和网址清理基于常见格式，重要文稿请核对预览。
+
+### 音色别名
+
+保持本分支原有映射。优先级依次为 `voice` 中的别名、`model` 中的别名、`voice` 中的微软 ID、默认音色。直接指定微软 ID 时建议用 `model: "tts-1"`。
+
+| 别名 | 语音 | 别名 | 语音 | 别名 | 语音 |
+|---|---|---|---|---|---|
+| alloy | 云扬 | ash | 云希 | ballad | 晓涵 |
+| cedar | 晓秋 | coral | 晓晓 | echo | 晓北（辽宁） |
+| fable | 云健 | marin | 晓颜 | nova | 晓伊 |
+| onyx | 云泽 | sage | 晓萱 | shimmer | 晓睿 |
+| verse | 晓墨 | | | | |
+
+### 格式和限制
+
+| 格式 | Content-Type | 多段 | 流式 |
+|---|---|---|---|
+| mp3 | audio/mpeg | 支持 | 支持 |
+| pcm | audio/pcm | 支持 | 支持 |
+| wav | audio/wav | 支持 | 请用普通模式 |
+| opus | audio/webm | 仅单段 | 支持单段 |
+
+PCM 和 WAV 使用 24 kHz、16 位、小端、单声道。Opus 使用 WebM 容器。接口兼容 [OpenAI 语音合成](https://developers.openai.com/api/reference/resources/audio/subresources/speech/methods/create/) 的常用调用方式，声音由微软提供。暂不支持 AAC、FLAC 和 SSE，传入这些格式会返回 400。`stream_format` 只接受 `audio`。
+
+- 单次请求体最多 512 KiB，清理后最多 40 段。按 [Workers 免费版额度](https://developers.cloudflare.com/workers/platform/limits/#subrequests) 为鉴权与重试留出余量。实际字数依断句而变，API 调用方收到 413 时请拆分，网页会自动分批。
+- 普通模式单次音频上限为 32 MiB。长文建议用流式 MP3。网络中断时已发出的数据无法撤回，客户端需要处理读流失败。
+- 错误以 `error.message`、`error.code`、`error.param` 返回。400 请检查参数和音色，401 检查密钥，429 稍后重试。503 请先看错误消息确认是否已配置服务。上游暂时不可用时可改用晓晓和自然风格测试。
+
+## 开发与验证
+
+使用 Node.js 22.12+ 或 24，无需安装项目依赖。从仓库根目录执行以下命令。
 
 ```bash
-curl --location 'https://<YOUR_WORKER_URL>/v1/audio/speech' \
---header 'Authorization: Bearer YOUR_API_KEY' \
---header 'Content-Type: application/json' \
---data '{
-    "model": "tts-1-shimmer",
-    "input": "这段文本包含 **Markdown** 1、一个链接 https://example.com 和一个表情 😂。",
-    "cleaning_options": {
-        "remove_markdown": true,
-        "remove_urls": true,
-        "remove_emoji": true,
-        "remove_citation_numbers": true
-    }
-}' \
---output cleaned.mp3
+node src/deploy.js          # 生成根目录 workers.js，不会发布
+node src/deploy.js --check  # 确认产物与源码一致
+node --test src/tests/*.mjs # 使用模拟上游运行回归测试
 ```
 
----
+修改 [Worker 逻辑](src/worker.js)、[共享文本规则](src/text.js)、[页面](src/index.html) 或 [交互脚本](src/app.js) 后请重新构建。构建会把共享逻辑同时嵌入浏览器和 Worker。
 
-## ⚠️ 重要限制
-
-- **字符数限制**: 此版本的脚本设计为在 **Cloudflare 免费套餐** 上稳定运行。为了保证这一点，对于单次请求的文本长度有一个隐性的上限，大约在 **12 万字符** 左右 (`~50 * 2500`)。对于绝大多数应用场景（包括转化整篇长文）都已经完全足够。超过这个长度，API 会返回一个清晰的错误提示。
-
----
-
-## 📄 项目文件说明
-
-- **`workers.js`**: 核心服务逻辑。包含了 API 路由、认证、文本清理、自我调节机制、以及与微软 TTS 服务的交互。这是您需要部署到 Cloudflare 的唯一文件。
-- **`webui.html`**: 一个独立的、功能强大的 HTML 测试页面。它无需任何服务器，可以直接在本地用浏览器打开。它封装了所有 API 参数，并提供了一个直观的界面来与您的 Worker 服务进行交互。
-
----
+使用 Wrangler 时，在 `src` 目录运行 `npx wrangler@4 deploy --dry-run` 检查构建。需本地调试时，可将 `.dev.vars.example` 复制成 `.dev.vars` 并设置测试密钥，再运行 `npx wrangler@4 dev`。本地调试实际合成仍会调用微软服务。

@@ -1,0 +1,6 @@
+{
+  "name": "edgetts-webui",
+  "main": ".wrangler/generated/worker.mjs",
+  "compatibility_date": "2026-04-27",
+  "build": { "command": "node deploy.js --cloudflare" }
+}

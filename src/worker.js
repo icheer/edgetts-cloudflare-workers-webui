@@ -1,30 +1,5 @@
-/**
- * Cloudflare Worker - Microsoft Edge TTS 服务代理
- *
- * @version 2.4.0 (稳定版)
- * @description 实现了内部自动批处理机制，优雅地处理 Cloudflare 的子请求限制。
- * API 现在可以处理任何长度的文本，不会因为"子请求过多"而失败。
- * 这是最终的生产就绪版本。
- *
- * @features
- * - 支持流式和非流式 TTS 输出
- * - 自动文本清理和分块处理
- * - 智能批处理避免 Cloudflare 限制
- * - 兼容 OpenAI TTS API 格式
- * - 支持多种中英文语音
- */
-
-// =================================================================================
-// 配置参数
-// =================================================================================
-
-// API 密钥配置
-const API_KEY = globalThis.API_KEY;
-
-// 批处理配置 - 控制并发请求数量以避免 Cloudflare 限制
-const DEFAULT_CONCURRENCY = 10; // 现在作为批处理大小使用
-const DEFAULT_CHUNK_SIZE = 300; // 默认文本分块大小
-
+// Edge TTS · v3.0.0 · Cloudflare Module Worker
+// @include text.js
 // OpenAI 语音映射到 Microsoft 语音（13 个官方 voice 全覆盖）
 const OPENAI_VOICE_MAP = {
   alloy: 'zh-CN-YunyangNeural', // 中性流畅   -> 云扬（专业新闻男声）
@@ -42,397 +17,357 @@ const OPENAI_VOICE_MAP = {
   verse: 'zh-CN-XiaomoNeural' // 多变表现力 -> 晓墨（多变富表现力女声）
 };
 
-let htmlContent = null; // 懒初始化，避免冷启动时占用内存
+const FORMATS = {
+  mp3: ['audio-24khz-48kbitrate-mono-mp3', 'audio/mpeg'],
+  opus: ['webm-24khz-16bit-mono-opus', 'audio/webm'],
+  pcm: ['raw-24khz-16bit-mono-pcm', 'audio/pcm'],
+  // 各块统一请求裸 PCM，合并后再写一次 WAV 头。
+  wav: ['raw-24khz-16bit-mono-pcm', 'audio/wav']
+};
+const CORS = {
+  'Access-Control-Allow-Origin': '*',
+  'Access-Control-Allow-Methods': 'GET, POST, OPTIONS',
+  'Access-Control-Allow-Headers': 'Content-Type, Authorization',
+  'Access-Control-Max-Age': '86400',
+  'Cache-Control': 'no-store'
+};
 
-// =================================================================================
-// 主事件监听器
-// =================================================================================
-
-addEventListener('fetch', event => {
-  event.respondWith(handleRequest(event));
-});
-
-/**
- * 处理所有传入的 HTTP 请求
- * @param {FetchEvent} event - Cloudflare Worker 事件对象
- * @returns {Promise<Response>} HTTP 响应
- */
-async function handleRequest(event) {
-  const request = event.request;
-
-  // 处理 CORS 预检请求
-  if (request.method === 'OPTIONS') return handleOptions(request);
-
-  const url = new URL(request.url);
-  // 处理HTML页面请求
-  if (url.pathname === '/' || url.pathname === '/index.html') {
-    if (!htmlContent) htmlContent = getHtmlContent();
-    return new Response(htmlContent, {
-      headers: {
-        'Content-Type': 'text/html;charset=UTF-8',
-        'Cache-Control': 'public, max-age=86400' // 缓存1d
-      }
-    });
+class ApiError extends Error {
+  constructor(status, message, param = null, code = 'invalid_request_error') {
+    super(message);
+    Object.assign(this, { status, param, code });
   }
-
-  // API 密钥验证
-  if (API_KEY) {
-    const authHeader = request.headers.get('authorization');
-    if (
-      !authHeader ||
-      !authHeader.startsWith('Bearer ') ||
-      authHeader.slice(7) !== API_KEY
-    ) {
-      return errorResponse('无效的 API 密钥', 401, 'invalid_api_key');
-    }
-  }
-
-  try {
-    // 路由分发
-    if (url.pathname === '/v1/audio/speech')
-      return await handleSpeechRequest(request);
-    if (url.pathname === '/v1/models') return handleModelsRequest();
-  } catch (err) {
-    console.error('请求处理器错误:', err);
-    return errorResponse(err.message, 500, 'internal_server_error');
-  }
-
-  return errorResponse('未找到', 404, 'not_found');
 }
 
-// =================================================================================
-// 路由处理器
-// =================================================================================
-
-/**
- * 处理 CORS 预检请求
- * @param {Request} request - HTTP 请求对象
- * @returns {Response} CORS 响应
- */
-function handleOptions(request) {
-  const headers = makeCORSHeaders(
-    request.headers.get('Access-Control-Request-Headers')
-  );
-  return new Response(null, { status: 204, headers });
+function check(valid, param, message) {
+  if (!valid) throw new ApiError(400, message, param);
 }
 
-/**
- * 处理语音合成请求
- * @param {Request} request - HTTP 请求对象
- * @returns {Promise<Response>} 语音数据响应
- */
-async function handleSpeechRequest(request) {
-  if (request.method !== 'POST') {
-    return errorResponse('不允许的方法', 405, 'method_not_allowed');
-  }
+function object(value) {
+  return value !== null && typeof value === 'object' && !Array.isArray(value);
+}
 
-  const requestBody = await request.json();
-  if (!requestBody.input) {
-    return errorResponse("'input' 是必需参数", 400, 'invalid_request_error');
-  }
-
-  // 解析请求参数并设置默认值
+function parseOptions(body) {
+  check(object(body), null, '请求体必须是 JSON 对象');
   const {
-    model = 'tts-1', // 模型名称
-    input, // 输入文本
-    voice = null, // 语音（OpenAI 别名或微软语音名）
-    response_format = 'mp3', // 输出格式
-    speed = 1.0, // 语速 (0.25-2.0)
-    pitch = 1.0, // 音调 (0.5-1.5)
-    style = 'general', // 语音风格
-    stream = false, // 是否流式输出
-    concurrency = DEFAULT_CONCURRENCY, // 并发数
-    chunk_size = DEFAULT_CHUNK_SIZE, // 分块大小
-    cleaning_options = {} // 文本清理选项
-  } = requestBody;
+    model = 'tts-1', input, voice = null, response_format: format = 'mp3',
+    speed = 1, pitch = 1, style = 'general', role = '', stream = false,
+    style_degree: degree = body.styleDegree ?? 1, chunk_size: size = DEFAULT_CHUNK_SIZE,
+    concurrency = 4, cleaning_options: cleaning = {}, raw = false
+  } = body;
 
-  // 合并默认清理选项
-  const finalCleaningOptions = {
-    remove_markdown: true, // 移除 Markdown
-    remove_emoji: true, // 移除 Emoji
-    remove_urls: true, // 移除 URL
-    remove_line_breaks: true, // 移除换行符
-    remove_citation_numbers: true, // 移除引用数字
-    custom_keywords: '', // 自定义关键词
-    ...cleaning_options
-  };
-
-  // 清理输入文本
-  const cleanedInput = cleanText(input, finalCleaningOptions);
-
-  // 语音映射：voice 别名 > model 中编码的别名 > voice 直接作为微软语音名 > 默认值
-  const modelAlias = model.replace(/^tts-1-?/, '') || null;
-  const finalVoice =
-    OPENAI_VOICE_MAP[voice] ||
-    OPENAI_VOICE_MAP[modelAlias] ||
-    voice ||
-    'zh-CN-XiaoxiaoNeural';
-
-  // response_format -> 微软 outputFormat + Content-Type
-  const FORMAT_MAP = {
-    mp3: { fmt: 'audio-24khz-48kbitrate-mono-mp3', ct: 'audio/mpeg' },
-    opus: { fmt: 'webm-24khz-16bit-mono-opus', ct: 'audio/webm' },
-    wav: { fmt: 'riff-24khz-16bit-mono-pcm', ct: 'audio/wav' },
-    pcm: { fmt: 'raw-24khz-16bit-mono-pcm', ct: 'audio/pcm' }
-  };
-  const { fmt: outputFormat, ct: contentType } =
-    FORMAT_MAP[response_format] ?? FORMAT_MAP['mp3'];
-
-  // 参数转换为 Microsoft TTS 格式
-  const rate = ((speed - 1) * 100).toFixed(0);
-  const finalPitch = ((pitch - 1) * 100).toFixed(0);
-
-  // 智能文本分块
-  const textChunks = smartChunkText(cleanedInput, chunk_size);
-  const ttsArgs = [finalVoice, rate, finalPitch, style, outputFormat];
-
-  // 根据是否流式选择处理方式
-  if (stream) {
-    return streamVoice(textChunks, concurrency, contentType, ...ttsArgs);
-  } else {
-    return await getVoice(textChunks, concurrency, contentType, ...ttsArgs);
+  check(typeof input === 'string' && input.trim(), 'input', '请输入合成文本');
+  check(typeof model === 'string', 'model', 'model 必须是字符串');
+  check(typeof stream === 'boolean', 'stream', 'stream 必须是布尔值');
+  check(typeof raw === 'boolean', 'raw', 'raw 必须是布尔值');
+  check(body.stream_format === undefined || body.stream_format === 'audio', 'stream_format', '仅支持 audio');
+  check(typeof format === 'string' && Object.hasOwn(FORMATS, format), 'response_format', '仅支持 mp3、opus、wav、pcm');
+  check(!stream || format !== 'wav', 'stream', 'WAV 请使用非流式合成');
+  for (const [name, value, min, max] of [
+    ['speed', speed, 0.25, 2], ['pitch', pitch, 0.5, 1.5], ['style_degree', degree, 0.01, 2]
+  ]) check(Number.isFinite(value) && value >= min && value <= max, name, name + ' 范围为 ' + min + '–' + max);
+  check(Number.isInteger(size) && size >= 64 && size <= 2000, 'chunk_size', '分块大小应为 64–2000 的整数');
+  check(Number.isInteger(concurrency) && concurrency >= 1 && concurrency <= 10, 'concurrency', '并发数应为 1–10 的整数');
+  check(voice === null || (typeof voice === 'string' && /^[a-zA-Z0-9][\w.:-]{0,127}$/.test(voice)), 'voice', '音色 ID 无效');
+  check(typeof style === 'string' && /^[a-z][\w-]{0,63}$/i.test(style), 'style', '风格无效');
+  check(typeof role === 'string' && /^[a-z]{0,40}$/i.test(role), 'role', '角色无效');
+  check(object(cleaning), 'cleaning_options', '清理参数必须是对象');
+  for (const [key, value] of Object.entries(cleaning)) {
+    if (Object.hasOwn(CLEANING, key)) {
+      const valid = key === 'custom_keywords' ? typeof value === 'string' && value.length <= 500 : typeof value === 'boolean';
+      check(valid, 'cleaning_options.' + key, '清理参数无效或关键词超过 500 字符');
+    }
   }
+  const alias = model.replace(/^tts-1-?/, '');
+  const mapped = id => Object.hasOwn(OPENAI_VOICE_MAP, id) ? OPENAI_VOICE_MAP[id] : null;
+  const name = mapped(voice) || mapped(alias) || voice || 'zh-CN-XiaoxiaoNeural';
+  if (input.length > MAX_CHUNKS * size && raw) {
+    throw new ApiError(413, '原文过长，请拆分请求或使用网页自动分批', 'input', 'too_many_chunks');
+  }
+  const text = raw ? input.trim() : cleanText(input, cleaning);
+  check(text && !/[\u0000-\u0008\u000b\u000c\u000e-\u001f]/.test(text), 'input', '清理后无有效文本或含有非法控制字符');
+  const chunks = smartChunkText(text, size).filter(chunk => chunk.trim());
+  if (chunks.length > MAX_CHUNKS) {
+    throw new ApiError(413, '单次最多合成 ' + MAX_CHUNKS + ' 段，请拆分请求或使用网页自动分批', 'input', 'too_many_chunks');
+  }
+  check(format !== 'opus' || chunks.length === 1, 'response_format', 'WebM/Opus 仅支持单段，请缩短文本或使用 MP3');
+  // 全部验证通过后才允许向上游发请求。
+  const documents = chunks.map(chunk => ssml(chunk, name, speed, pitch, style, degree, role));
+  return { documents, format, stream, concurrency: Math.min(concurrency, 6) };
 }
 
-/**
- * 处理模型列表请求
- * @returns {Response} 可用模型列表
- */
-function handleModelsRequest() {
-  const CREATED_AT = 1706745600; // 固定 Unix 时间戳（秒），符合 OpenAI 规范
-  const models = [
-    { id: 'tts-1', object: 'model', created: CREATED_AT, owned_by: 'openai' },
-    {
-      id: 'tts-1-hd',
-      object: 'model',
-      created: CREATED_AT,
-      owned_by: 'openai'
-    },
-    ...Object.keys(OPENAI_VOICE_MAP).map(v => ({
-      id: `tts-1-${v}`,
-      object: 'model',
-      created: CREATED_AT,
-      owned_by: 'openai'
-    }))
-  ];
-  return new Response(JSON.stringify({ object: 'list', data: models }), {
-    headers: { 'Content-Type': 'application/json', ...makeCORSHeaders() }
-  });
+function ssml(text, name, speed, pitch, style, degree, role) {
+  const escape = s => s.replaceAll('&', '&amp;').replaceAll('<', '&lt;').replaceAll('>', '&gt;');
+  let start = 0, content = '';
+  for (const match of text.matchAll(BREAK_TAG)) {
+    content += escape(text.slice(start, match.index));
+    if (match[2]) {
+      const ms = Math.round(Number(match[2]) * (match[3].toLowerCase() === 's' ? 1000 : 1));
+      check(ms > 0 && ms <= 20000, 'input', '单次停顿必须大于 0 且不超过 20 秒');
+      content += '<break time="' + ms + 'ms"/>';
+    } else content += '<break/>';
+    start = match.index + match[0].length;
+  }
+  const percent = n => Math.round((n - 1) * 100) + '%';
+  content = '<prosody rate="' + percent(speed) + '" pitch="' + percent(pitch) + '">' +
+    content + escape(text.slice(start)) + '</prosody>';
+  if (style !== 'general' || role) {
+    const attr = role ? ' role="' + role + '"' : '';
+    content = '<mstts:express-as style="' + style + '" styledegree="' + degree + '"' + attr + '>' +
+      content + '</mstts:express-as>';
+  }
+  const lang = name.match(/^[a-z]{2,3}-[A-Z]{2}(?=-)/)?.[0] || 'zh-CN';
+  return '<speak xmlns="http://www.w3.org/2001/10/synthesis" xmlns:mstts="http://www.w3.org/2001/mstts" version="1.0" xml:lang="' +
+    lang + '"><voice name="' + name + '">' + content + '</voice></speak>';
 }
 
-// =================================================================================
-// 核心 TTS 逻辑 (自动批处理机制)
-// =================================================================================
-
-/**
- * 流式语音生成
- * @param {string[]} textChunks - 文本块数组
- * @param {number} concurrency - 并发数
- * @param {string} contentType - 响应 Content-Type
- * @param {...any} ttsArgs - TTS 参数
- * @returns {Response} 流式音频响应
- */
-function streamVoice(textChunks, concurrency, contentType, ...ttsArgs) {
-  const { readable, writable } = new TransformStream();
-  // 不 await——立即返回 Response，pipe 在后台并发执行
-  pipeChunksToStream(
-    writable.getWriter(),
-    textChunks,
-    concurrency,
-    ...ttsArgs
-  ).catch(err => console.error('流式 TTS 失败:', err));
-  return new Response(readable, {
-    headers: { 'Content-Type': contentType, ...makeCORSHeaders() }
-  });
+async function readBody(request) {
+  const maxBytes = 512 * 1024;
+  const tooLarge = new ApiError(413, '请求体超过 512 KiB，请分批合成', 'input', 'request_too_large');
+  if (Number(request.headers.get('Content-Length')) > maxBytes) throw tooLarge;
+  const decoder = new TextDecoder();
+  let text = '', bytes = 0;
+  if (request.body) {
+    for await (const part of request.body) {
+      bytes += part.byteLength;
+      if (bytes > maxBytes) throw tooLarge;
+      text += decoder.decode(part, { stream: true });
+    }
+  }
+  try { return JSON.parse(text + decoder.decode()); }
+  catch { throw new ApiError(400, '请求体不是有效的 JSON'); }
 }
 
-/**
- * 将文本块流式传输到响应流
- * @param {WritableStreamDefaultWriter} writer - 写入器
- * @param {string[]} chunks - 文本块
- * @param {number} concurrency - 并发数
- * @param {...any} ttsArgs - TTS 参数
- */
-async function pipeChunksToStream(writer, chunks, concurrency, ...ttsArgs) {
+export default {
+  async fetch(request, env) {
+    const path = new URL(request.url).pathname;
+    const key = env.API_KEY || '';
+    const anonymous = !key && env.ALLOW_ANONYMOUS === 'true';
+    if (request.method === 'OPTIONS') {
+      const requested = request.headers.get('Access-Control-Request-Headers');
+      return new Response(null, { status: 204, headers: requested ?
+        { ...CORS, 'Access-Control-Allow-Headers': requested, Vary: 'Access-Control-Request-Headers' } : CORS });
+    }
+    try {
+      if (path === '/' || path === '/index.html') {
+        const mode = key ? 'protected' : anonymous ? 'anonymous' : 'unconfigured';
+        return new Response(getHtmlContent().replace('__ACCESS_MODE__', mode), {
+          headers: { 'Content-Type': 'text/html;charset=UTF-8', 'Cache-Control': 'no-cache', 'Referrer-Policy': 'no-referrer' }
+        });
+      }
+      const methods = { '/v1/models': 'GET', '/v1/audio/speech': 'POST' };
+      if (!methods[path]) throw new ApiError(404, '未找到接口', null, 'not_found');
+      if (request.method !== methods[path]) throw new ApiError(405, '请求方法错误', null, 'method_not_allowed');
+      if (!key && !anonymous) throw new ApiError(503, '服务尚未配置 API_KEY', null, 'not_configured');
+      if (key && request.headers.get('Authorization') !== 'Bearer ' + key) {
+        throw new ApiError(401, '请检查 API Key', null, 'invalid_api_key');
+      }
+      if (path === '/v1/models') {
+        const ids = ['tts-1', 'tts-1-hd', ...Object.keys(OPENAI_VOICE_MAP).map(id => 'tts-1-' + id)];
+        const data = ids.map(id => ({ id, object: 'model', created: 1706745600, owned_by: 'openai' }));
+        return Response.json({ object: 'list', data }, { headers: CORS });
+      }
+      return await synthesize(parseOptions(await readBody(request)), request.signal);
+    } catch (err) {
+      const e = err instanceof ApiError ? err : new ApiError(500, '合成失败，请稍后重试', null, 'internal_server_error');
+      const type = e.status >= 500 ? 'api_error' : 'invalid_request_error';
+      return Response.json({ error: { message: e.message, type, param: e.param, code: e.code } },
+        { status: e.status, headers: CORS });
+    }
+  }
+};
+
+// 只跨请求缓存可复用的值。网络 Promise 和 AbortController 属于本次调用。
+let cachedEndpoint;
+const upstreamError = (message, status = 502) => new ApiError(status, message, null, 'upstream_error');
+
+async function timed(operation, controller) {
+  const timer = setTimeout(() => controller.abort(), 45000);
   try {
-    // 分批处理文本块以避免超出 Cloudflare 子请求限制
-    for (let i = 0; i < chunks.length; i += concurrency) {
-      const batch = chunks.slice(i, i + concurrency);
-      const audioPromises = batch.map(chunk =>
-        getAudioChunk(chunk, ...ttsArgs)
-      );
+    return await operation();
+  } catch (err) {
+    if (err instanceof ApiError) throw err;
+    if (controller.signal.aborted) throw upstreamError('语音服务超时或已取消', 504);
+    throw upstreamError('语音服务连接中断');
+  } finally { clearTimeout(timer); }
+}
 
-      // 仅等待当前批次完成
-      const audioBlobs = await Promise.all(audioPromises);
+async function getEndpoint(signal) {
+  signal.throwIfAborted();
+  if (cachedEndpoint && cachedEndpoint.exp > Date.now() / 1000 + 300) return cachedEndpoint;
+  const controller = new AbortController();
+  const cancel = () => controller.abort();
+  signal.addEventListener('abort', cancel);
+  try {
+    return await timed(async () => {
+      const endpointUrl =
+        'https://dev.microsofttranslator.com/apps/endpoint?api-version=1.0';
+      const clientId = crypto.randomUUID().replace(/-/g, '');
+      const response = await fetch(endpointUrl, {
+        method: 'POST', signal: controller.signal, redirect: 'manual',
+        headers: {
+          'Accept-Language': 'zh-Hans',
+          'X-ClientVersion': '4.0.530a 5fe1dc6c',
+          'X-UserId': '0f04d16a175c411e',
+          'X-HomeGeographicRegion': 'zh-Hans-CN',
+          'X-ClientTraceId': clientId,
+          'X-MT-Signature': await sign(endpointUrl),
+          'User-Agent': 'okhttp/4.5.0',
+          'Content-Type': 'application/json; charset=utf-8',
+          'Content-Length': '0',
+          'Accept-Encoding': 'gzip'
+        }
+      });
+      if (!response.ok) {
+        await response.body?.cancel();
+        throw upstreamError('语音服务鉴权失败，请稍后重试');
+      }
+      const { t, r } = await response.json();
+      if (!r || !/^[a-z0-9-]+$/i.test(r) || !t) throw upstreamError('语音服务返回无效的端点');
+      const jwt = t.split('.')[1].replace(/-/g, '+').replace(/_/g, '/');
+      const { exp } = JSON.parse(atob(jwt));
+      cachedEndpoint = { t, r, exp };
+      return cachedEndpoint;
+    }, controller);
+  } finally { signal.removeEventListener('abort', cancel); }
+}
 
-      // 将音频数据写入流
-      for (const blob of audioBlobs) {
-        const arrayBuffer = await blob.arrayBuffer();
-        writer.write(new Uint8Array(arrayBuffer));
+function wavHeader(size) {
+  const buffer = new ArrayBuffer(44);
+  const view = new DataView(buffer);
+  const label = (pos, value) => new Uint8Array(buffer, pos, 4).set(new TextEncoder().encode(value));
+  label(0, 'RIFF');
+  view.setUint32(4, size + 36, true);
+  label(8, 'WAVE');
+  label(12, 'fmt ');
+  view.setUint32(16, 16, true);
+  view.setUint16(20, 1, true); // PCM
+  view.setUint16(22, 1, true); // 单声道
+  view.setUint32(24, 24000, true);
+  view.setUint32(28, 48000, true);
+  view.setUint16(32, 2, true);
+  view.setUint16(34, 16, true);
+  label(36, 'data');
+  view.setUint32(40, size, true);
+  return buffer;
+}
+
+// 保持一个有界的预取窗口。每段先读取首包，已经发出音频后不再重试该段。
+async function* audioPackets(options, signal) {
+  const { documents, concurrency, format } = options;
+  let retries = 50 - documents.length - 1;
+  const endpoint = await getEndpoint(signal);
+  const queue = [];
+  async function open(document) {
+    for (let attempt = 0; ; attempt++) {
+      signal.throwIfAborted();
+      const controller = new AbortController();
+      const cancel = () => controller.abort();
+      signal.addEventListener('abort', cancel);
+      const release = () => {
+        signal.removeEventListener('abort', cancel);
+        cancel();
+      };
+      try {
+        return await timed(async () => {
+          const res = await fetch('https://' + endpoint.r + '.tts.speech.microsoft.com/cognitiveservices/v1', {
+            method: 'POST', signal: controller.signal, redirect: 'manual',
+            headers: {
+              Authorization: endpoint.t, 'Content-Type': 'application/ssml+xml',
+              'User-Agent': 'okhttp/4.5.0', 'X-Microsoft-OutputFormat': FORMATS[format][0]
+            },
+            body: document
+          });
+          if (!res.ok) {
+            await res.body?.cancel();
+            if (res.status === 401 && cachedEndpoint === endpoint) cachedEndpoint = undefined;
+            if (res.status === 400) throw upstreamError('请检查音色、风格和文本', 400);
+            if (res.status === 429) throw upstreamError('语音服务繁忙，请稍后重试', 429);
+            throw upstreamError('语音服务暂不可用', res.status >= 500 ? 502 : 503);
+          }
+          if (!res.body) throw upstreamError('语音服务返回了空音频');
+          const reader = res.body.getReader();
+          const first = await reader.read();
+          if (!first.value?.byteLength) throw upstreamError('语音服务返回了空音频');
+          return { reader, first, controller, release };
+        }, controller);
+      } catch (err) {
+        release();
+        if (signal.aborted || attempt || retries <= 0 || ![502, 504].includes(err.status)) throw err;
+        retries--;
+        await new Promise(resolve => setTimeout(resolve, 250));
       }
     }
-  } catch (error) {
-    console.error('流式 TTS 失败:', error);
-    writer.abort(error);
-    throw error;
-  } finally {
-    writer.close();
   }
-}
-
-/**
- * 非流式语音生成
- * @param {string[]} textChunks - 文本块数组
- * @param {number} concurrency - 并发数
- * @param {string} contentType - 响应 Content-Type
- * @param {...any} ttsArgs - TTS 参数
- * @returns {Promise<Response>} 完整音频响应
- */
-async function getVoice(textChunks, concurrency, contentType, ...ttsArgs) {
-  const allAudioBlobs = [];
-  try {
-    // 非流式模式也使用批处理
-    for (let i = 0; i < textChunks.length; i += concurrency) {
-      const batch = textChunks.slice(i, i + concurrency);
-      const audioPromises = batch.map(chunk =>
-        getAudioChunk(chunk, ...ttsArgs)
-      );
-
-      // 等待当前批次并收集结果
-      const audioBlobs = await Promise.all(audioPromises);
-      allAudioBlobs.push(...audioBlobs);
+  let next = 0;
+  while (next < documents.length || queue.length) {
+    while (next < documents.length && queue.length < concurrency) {
+      queue.push(open(documents[next++]).catch(error => ({ error })));
     }
-
-    // 合并所有音频数据
-    const concatenatedAudio = new Blob(allAudioBlobs, { type: contentType });
-    return new Response(concatenatedAudio, {
-      headers: { 'Content-Type': contentType, ...makeCORSHeaders() }
-    });
-  } catch (error) {
-    console.error('非流式 TTS 失败:', error);
-    return errorResponse(error.message, 500, 'tts_generation_error');
-  }
-}
-
-/**
- * 获取单个文本块的音频数据
- * @param {string} text - 文本内容
- * @param {string} voiceName - 语音名称
- * @param {string} rate - 语速
- * @param {string} pitch - 音调
- * @param {string} style - 语音风格
- * @param {string} outputFormat - 输出格式
- * @returns {Promise<Blob>} 音频 Blob
- */
-async function getAudioChunk(
-  text,
-  voiceName,
-  rate,
-  pitch,
-  style,
-  outputFormat
-) {
-  const endpoint = await getEndpoint();
-  const url = `https://${endpoint.r}.tts.speech.microsoft.com/cognitiveservices/v1`;
-  const ssml = getSsml(text, voiceName, rate, pitch, style);
-
-  const response = await fetch(url, {
-    method: 'POST',
-    headers: {
-      Authorization: endpoint.t,
-      'Content-Type': 'application/ssml+xml',
-      'User-Agent': 'okhttp/4.5.0',
-      'X-Microsoft-OutputFormat': outputFormat
-    },
-    body: ssml
-  });
-
-  if (!response.ok) {
-    const errorText = await response.text();
-    throw new Error(
-      `Edge TTS API 错误: ${response.status} ${response.statusText} - ${errorText}`
-    );
-  }
-
-  return response.blob();
-}
-
-// =================================================================================
-// 稳定的身份验证与辅助函数
-// =================================================================================
-
-// Token 缓存信息
-let tokenInfo = { endpoint: null, token: null, expiredAt: null };
-const TOKEN_REFRESH_BEFORE_EXPIRY = 5 * 60; // 提前 5 分钟刷新 Token
-
-/**
- * 获取 Microsoft TTS 服务端点和 Token
- * @returns {Promise<Object>} 端点信息对象
- */
-async function getEndpoint() {
-  const now = Date.now() / 1000;
-
-  // 检查 Token 是否仍然有效
-  if (
-    tokenInfo.token &&
-    tokenInfo.expiredAt &&
-    now < tokenInfo.expiredAt - TOKEN_REFRESH_BEFORE_EXPIRY
-  ) {
-    return tokenInfo.endpoint;
-  }
-
-  const endpointUrl =
-    'https://dev.microsofttranslator.com/apps/endpoint?api-version=1.0';
-  const clientId = crypto.randomUUID().replace(/-/g, '');
-
-  try {
-    const response = await fetch(endpointUrl, {
-      method: 'POST',
-      headers: {
-        'Accept-Language': 'zh-Hans',
-        'X-ClientVersion': '4.0.530a 5fe1dc6c',
-        'X-UserId': '0f04d16a175c411e',
-        'X-HomeGeographicRegion': 'zh-Hans-CN',
-        'X-ClientTraceId': clientId,
-        'X-MT-Signature': await sign(endpointUrl),
-        'User-Agent': 'okhttp/4.5.0',
-        'Content-Type': 'application/json; charset=utf-8',
-        'Content-Length': '0',
-        'Accept-Encoding': 'gzip'
+    const current = await queue.shift();
+    if (current.error) throw current.error;
+    const { reader, first, controller, release } = current;
+    try {
+      let packet = first;
+      while (!packet.done) {
+        signal.throwIfAborted();
+        yield packet.value;
+        packet = await timed(() => reader.read(), controller);
       }
-    });
+    } finally { release(); }
+  }
+}
 
-    if (!response.ok) {
-      throw new Error(`获取端点失败: ${response.status}`);
+async function synthesize(options, requestSignal) {
+  const { format, stream } = options;
+  const headers = { ...CORS, 'Content-Type': FORMATS[format][1] };
+  const job = new AbortController();
+  const cancel = () => job.abort();
+  if (requestSignal?.aborted) cancel();
+  requestSignal?.addEventListener('abort', cancel, { once: true });
+  const finish = () => {
+    requestSignal?.removeEventListener('abort', cancel);
+    cancel();
+  };
+  const packets = audioPackets(options, job.signal);
+  try {
+    if (stream) {
+      // 先等首包，鉴权和首段错误仍能返回 JSON 与准确的 HTTP 状态。
+      let first = await packets.next();
+      const body = new ReadableStream({
+        async pull(controller) {
+          try {
+            const packet = first || await packets.next();
+            first = null;
+            if (packet.done) {
+              finish();
+              controller.close();
+            } else controller.enqueue(packet.value);
+          } catch (err) {
+            finish();
+            controller.error(err);
+          }
+        },
+        cancel() {
+          finish();
+          return packets.return();
+        }
+      });
+      return new Response(body, { headers });
     }
-
-    const data = await response.json();
-
-    // 解析 JWT Token 获取过期时间
-    const jwt = data.t.split('.')[1];
-    const decodedJwt = JSON.parse(atob(jwt));
-
-    // 更新 Token 缓存
-    tokenInfo = {
-      endpoint: data,
-      token: data.t,
-      expiredAt: decodedJwt.exp
-    };
-
-    console.log(
-      `成功获取新 Token，有效期 ${((decodedJwt.exp - now) / 60).toFixed(1)} 分钟`
-    );
-    return data;
-  } catch (error) {
-    console.error('获取端点失败:', error);
-
-    // 如果有缓存的 Token，使用过期的 Token 作为备用
-    if (tokenInfo.token) {
-      console.log('使用过期的缓存 Token 作为备用');
-      return tokenInfo.endpoint;
+    const parts = [];
+    let size = 0;
+    for await (const packet of packets) {
+      size += packet.byteLength;
+      if (size > 32 * 1024 * 1024) throw new ApiError(413, '音频超过 32 MiB，请拆分或改用流式 MP3', 'input');
+      parts.push(packet);
     }
-
-    throw error;
+    if (format === 'wav') parts.unshift(wavHeader(size));
+    finish();
+    return new Response(new Blob(parts), { headers });
+  } catch (err) {
+    finish();
+    throw err;
   }
 }
 
@@ -503,199 +438,6 @@ function bytesToBase64(bytes) {
   return btoa(String.fromCharCode.apply(null, bytes));
 }
 
-// =================================================================================
-// 通用工具函数
-// =================================================================================
-
-/**
- * 生成 SSML (Speech Synthesis Markup Language) 文档
- * @param {string} text - 文本内容
- * @param {string} voiceName - 语音名称
- * @param {string} rate - 语速百分比
- * @param {string} pitch - 音调百分比
- * @param {string} style - 语音风格
- * @returns {string} SSML 文档
- */
-function getSsml(text, voiceName, rate, pitch, style) {
-  // 先保护 break 标签
-  const breakTagRegex =
-    /<break\s+time="[^"]*"\s*\/?>|<break\s*\/?>|<break\s+time='[^']*'\s*\/?>/gi;
-  const breakTags = [];
-  let processedText = text.replace(breakTagRegex, match => {
-    const placeholder = `__BREAK_TAG_${breakTags.length}__`;
-    breakTags.push(match);
-    return placeholder;
-  });
-
-  // 转义其他 XML 特殊字符
-  const sanitizedText = processedText
-    .replace(/&/g, '&amp;')
-    .replace(/</g, '&lt;')
-    .replace(/>/g, '&gt;');
-
-  // 恢复 break 标签
-  let finalText = sanitizedText;
-  breakTags.forEach((tag, index) => {
-    finalText = finalText.replace(`__BREAK_TAG_${index}__`, tag);
-  });
-
-  return `<speak xmlns="http://www.w3.org/2001/10/synthesis" xmlns:mstts="http://www.w3.org/2001/mstts" version="1.0" xml:lang="en-US">
-    <voice name="${voiceName}">
-      <mstts:express-as style="${style}">
-        <prosody rate="${rate}%" pitch="${pitch}%">${finalText}</prosody>
-      </mstts:express-as>
-    </voice>
-  </speak>`;
-}
-
-/**
- * 智能文本分块 - 按句子边界分割文本
- * @param {string} text - 输入文本
- * @param {number} maxChunkLength - 最大分块长度
- * @returns {string[]} 文本块数组
- */
-function smartChunkText(text, maxChunkLength) {
-  if (!text) return [];
-
-  const chunks = [];
-  let currentChunk = '';
-
-  // 按句子分隔符分割（支持中英文标点）
-  const sentences = text.split(/([.?!,;:\n。？！，；：\r]+)/g);
-
-  for (const part of sentences) {
-    // 如果当前块加上新部分不超过限制，则添加
-    if (currentChunk.length + part.length <= maxChunkLength) {
-      currentChunk += part;
-    } else {
-      // 保存当前块并开始新块
-      if (currentChunk.trim()) {
-        chunks.push(currentChunk.trim());
-      }
-      currentChunk = part;
-    }
-  }
-
-  // 添加最后一个块
-  if (currentChunk.trim()) {
-    chunks.push(currentChunk.trim());
-  }
-
-  // 如果没有分块成功且文本不为空，强制按长度分割
-  if (chunks.length === 0 && text.length > 0) {
-    for (let i = 0; i < text.length; i += maxChunkLength) {
-      chunks.push(text.substring(i, i + maxChunkLength));
-    }
-  }
-
-  return chunks.filter(chunk => chunk.length > 0);
-}
-
-/**
- * 多阶段文本清理函数
- * @param {string} text - 输入文本
- * @param {Object} options - 清理选项
- * @returns {string} 清理后的文本
- */
-function cleanText(text, options) {
-  let cleanedText = text;
-
-  // 阶段 1: 结构化内容移除
-  if (options.remove_urls) {
-    cleanedText = cleanedText.replace(/(https?:\/\/[^\s]+)/g, '');
-  }
-
-  if (options.remove_markdown) {
-    // 移除图片链接
-    cleanedText = cleanedText.replace(/!\[.*?\]\(.*?\)/g, '');
-    // 移除普通链接，保留链接文本
-    cleanedText = cleanedText.replace(/\[(.*?)\]\(.*?\)/g, '$1');
-    // 移除粗体和斜体
-    cleanedText = cleanedText.replace(/(\*\*|__)(.*?)\1/g, '$2');
-    cleanedText = cleanedText.replace(/(\*|_)(.*?)\1/g, '$2');
-    // 移除代码块
-    cleanedText = cleanedText.replace(/`{1,3}(.*?)`{1,3}/g, '$1');
-    // 移除标题标记
-    cleanedText = cleanedText.replace(/#{1,6}\s/g, '');
-  }
-
-  // 阶段 2: 自定义内容移除
-  if (options.custom_keywords) {
-    const keywords = options.custom_keywords
-      .split(',')
-      .map(k => k.trim())
-      .filter(k => k);
-
-    if (keywords.length > 0) {
-      // 转义正则表达式特殊字符
-      const escapedKeywords = keywords.map(k =>
-        k.replace(/[-\/\\^$*+?.()|[\]{}]/g, '\\$&')
-      );
-      const regex = new RegExp(escapedKeywords.join('|'), 'g');
-      cleanedText = cleanedText.replace(regex, '');
-    }
-  }
-
-  // 阶段 3: 字符移除
-  if (options.remove_emoji) {
-    // 移除 Emoji 表情符号
-    cleanedText = cleanedText.replace(/\p{Emoji_Presentation}/gu, '');
-  }
-
-  // 阶段 4: 上下文感知格式清理
-  if (options.remove_citation_numbers) {
-    // 移除引用数字（如文末的 [1], [2] 等）
-    cleanedText = cleanedText.replace(/\s\d{1,2}(?=[.。，,;；:：]|$)/g, '');
-  }
-
-  // 阶段 5: 通用格式清理
-  if (options.remove_line_breaks) {
-    // 移除所有多余的空白字符
-    cleanedText = cleanedText.replace(/\s+/g, ' ');
-  }
-
-  // 阶段 6: 最终清理
-  return cleanedText.trim();
-}
-
-/**
- * 生成错误响应
- * @param {string} message - 错误消息
- * @param {number} status - HTTP 状态码
- * @param {string} code - 错误代码
- * @param {string} type - 错误类型
- * @returns {Response} 错误响应对象
- */
-function errorResponse(message, status, code, type = 'api_error') {
-  return new Response(
-    JSON.stringify({
-      error: { message, type, param: null, code }
-    }),
-    {
-      status,
-      headers: { 'Content-Type': 'application/json', ...makeCORSHeaders() }
-    }
-  );
-}
-
-/**
- * 生成 CORS 响应头
- * @param {string} extraHeaders - 额外的允许头部
- * @returns {Object} CORS 头部对象
- */
-function makeCORSHeaders(extraHeaders = 'Content-Type, Authorization') {
-  return {
-    'Access-Control-Allow-Origin': '*',
-    'Access-Control-Allow-Methods': 'GET, POST, OPTIONS',
-    'Access-Control-Allow-Headers': extraHeaders,
-    'Access-Control-Max-Age': '86400'
-  };
-}
-
-/**
- * 获取 HTML 内容
- * @returns {string} HTML 页面内容
- */
 function getHtmlContent() {
-  return `__HTML_CONTENT__`;
+  return __HTML_CONTENT__;
 }

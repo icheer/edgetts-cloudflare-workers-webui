@@ -1,0 +1,400 @@
+'use strict';
+const $ = id => document.getElementById(id);
+const input = $('inputText');
+const player = $('player');
+const mode = document.body.dataset.access;
+const storageKey = 'edge_tts_v3';
+let active, lastAudio, previewAudio;
+
+function status(message, type = 'info') {
+  $('status').hidden = false;
+  $('status').className = 'status status-' + type;
+  $('message').textContent = message;
+}
+
+function load(key) {
+  try { return JSON.parse(localStorage.getItem(key)) || {}; }
+  catch { return {}; }
+}
+
+const settings = load(storageKey);
+const favorites = new Set(Array.isArray(settings.favorites) ? settings.favorites : []);
+const fields = ['speed', 'pitch', 'voice', 'custom', 'style', 'role', 'degree', 'raw', ...Object.keys(CLEANING)];
+function save() {
+  const data = { favorites: [...favorites], baseUrl: $('baseUrl').value };
+  for (const name of fields) {
+    if (name === 'custom_keywords' && !$('rememberText').checked) continue;
+    const el = $(name);
+    data[name] = el.type === 'checkbox' ? el.checked : el.value;
+  }
+  if ($('rememberKey').checked) data.apiKey = $('apiKey').value;
+  if ($('rememberText').checked) data.text = input.value;
+  try { localStorage.setItem(storageKey, JSON.stringify(data)); }
+  catch { $('accessHint').textContent = '浏览器无法保存设置，本次仍可使用。'; }
+}
+
+// 首次升级把旧草稿和密钥带入页面，持久保存需要再次主动选择。
+const hasLegacy = !!(load('tts_config').apiKey || load('tts_form').inputText);
+const previous = Object.keys(settings).length ? {} : load('tts_config');
+const previousForm = Object.keys(settings).length ? {} : load('tts_form');
+$('legacy').hidden = !hasLegacy;
+$('baseUrl').value = settings.baseUrl || previous.baseUrl || location.origin;
+$('apiKey').value = settings.apiKey ?? previous.apiKey ?? '';
+input.value = settings.text ?? previousForm.inputText ?? '';
+$('rememberKey').checked = Object.hasOwn(settings, 'apiKey');
+$('rememberText').checked = Object.hasOwn(settings, 'text');
+$('settings').open = (!$('apiKey').value && mode !== 'anonymous') || !!previous.apiKey || !!previousForm.inputText;
+function accessHint() {
+  const local = $('baseUrl').value.replace(/\/(v1\/?)?$/, '') === location.origin;
+  $('accessHint').textContent = !local ? '自定义服务地址，请确认可信后再输入密钥。' :
+    mode === 'anonymous' ? '本服务已允许匿名使用，可留空密钥。' :
+    mode === 'protected' ? '已连接当前域名，请填写部署时设置的 API Key。' :
+    '尚未配置服务，请在 Worker 中添加 API_KEY 机密并重新部署。';
+}
+accessHint();
+$('baseUrl').oninput = () => {
+  $('apiKey').value = '';
+  $('rememberKey').checked = false;
+  accessHint();
+};
+$('forget').onclick = () => {
+  if (!confirm('将清除本机的密钥、草稿和收藏，并重新加载页面。确定继续吗？')) return;
+  try {
+    for (const key of [storageKey, 'tts_config', 'tts_form']) localStorage.removeItem(key);
+    location.reload();
+  } catch { status('无法访问浏览器存储', 'error'); }
+};
+
+const catalog = [...$('voice').options].map(o => ({
+  id: o.value, name: o.text, group: o.parentNode.label
+}));
+const styles = {
+  Xiaoxiao: 'affectionate angry assistant calm chat cheerful customerservice excited fearful friendly gentle lyrical newscast poetry-reading sad serious sorry whispering',
+  Xiaoyi: 'affectionate angry cheerful disgruntled embarrassed fearful gentle sad serious',
+  Xiaohan: 'affectionate angry calm cheerful disgruntled embarrassed fearful gentle sad serious',
+  Xiaomo: 'affectionate angry calm cheerful depressed disgruntled embarrassed envious fearful gentle sad serious',
+  Xiaomeng: 'chat', Xiaorui: 'angry calm fearful sad', Xiaoshuang: 'chat',
+  Xiaozhen: 'angry cheerful disgruntled fearful sad serious',
+  Yunxi: 'angry assistant chat cheerful depressed disgruntled embarrassed fearful narration-relaxed newscast sad serious',
+  Yunyang: 'customerservice narration-professional newscast-casual',
+  Yunjian: 'angry cheerful depressed disgruntled documentary-narration narration-relaxed sad serious sports-commentary sports-commentary-excited',
+  Yunfeng: 'angry cheerful depressed disgruntled fearful sad serious',
+  Yunxia: 'angry calm cheerful fearful sad',
+  Yunye: 'angry calm cheerful disgruntled embarrassed fearful sad serious'
+};
+const labels = {
+  general: '自然', affectionate: '深情', angry: '生气', assistant: '助手', calm: '平静', chat: '聊天',
+  cheerful: '愉快', customerservice: '客服', depressed: '低落', disgruntled: '不满', embarrassed: '尴尬',
+  envious: '羡慕', excited: '兴奋', fearful: '害怕', friendly: '友好', gentle: '温柔', lyrical: '抒情',
+  newscast: '新闻播报', 'poetry-reading': '诗歌朗诵', sad: '悲伤', serious: '严肃', sorry: '歉意',
+  whispering: '耳语', 'narration-relaxed': '轻松旁白', 'narration-professional': '专业旁白',
+  'newscast-casual': '轻松播报', 'sports-commentary': '体育解说', 'sports-commentary-excited': '激情解说',
+  'documentary-narration': '纪录片旁白', '': '默认角色', Boy: '男孩', Girl: '女孩', Narrator: '旁白',
+  YoungAdultMale: '青年男声', YoungAdultFemale: '青年女声', OlderAdultFemale: '成熟女声',
+  OlderAdultMale: '成熟男声', SeniorFemale: '老年女声', SeniorMale: '老年男声'
+};
+
+function voiceId() {
+  return $('voice').value === 'custom' ? $('custom').value.trim() : $('voice').value;
+}
+
+function updateVoice(reset = true) {
+  const id = voiceId();
+  $('custom').hidden = $('voice').value !== 'custom';
+  $('favorite').disabled = !id;
+  $('favorite').textContent = favorites.has(id) ? '★ 已收藏' : '☆ 收藏';
+  $('favorite').setAttribute('aria-pressed', String(favorites.has(id)));
+  if (!reset) return;
+  const name = /^zh-CN-(\w+)Neural$/.exec(id)?.[1];
+  const list = Object.hasOwn(styles, name) ? styles[name] : '';
+  const roles = name === 'Yunxi' ? ['Boy', 'Narrator', 'YoungAdultMale'] :
+    ['Xiaomo', 'Yunye'].includes(name) ? Object.keys(labels).filter(k => /^[A-Z]/.test(k) && k !== 'Narrator') : [];
+  $('expression').hidden = !list;
+  $('roleGroup').hidden = !roles.length;
+  $('style').replaceChildren(...['general', ...list.split(' ').filter(Boolean)].map(v => new Option(labels[v], v)));
+  $('role').replaceChildren(...['', ...roles].map(v => new Option(labels[v], v)));
+  updateStyle();
+}
+
+function renderVoices(selected) {
+  const query = $('search').value.toLowerCase().trim();
+  const all = [...catalog];
+  for (const id of favorites) {
+    if (!catalog.some(v => v.id === id)) all.push({ id, name: id, group: '自定义' });
+  }
+  const groups = new Map();
+  for (const v of all) {
+    if (![v.name, v.id, v.group].join(' ').toLowerCase().includes(query)) continue;
+    const name = favorites.has(v.id) ? '我的收藏' : v.group;
+    if (!groups.has(name)) {
+      const group = document.createElement('optgroup');
+      group.label = name;
+      groups.set(name, group);
+    }
+    groups.get(name).append(new Option(v.name, v.id));
+  }
+  const select = $('voice');
+  select.replaceChildren(...groups.values());
+  if (groups.has('我的收藏')) select.prepend(groups.get('我的收藏'));
+  $('voiceHint').textContent = groups.size ? '选中输入框中的文字可试听选段，未选中时使用示例句。' : '没有匹配项，可输入完整的音色 ID。';
+  select.append(new Option('自定义音色 ID…', 'custom'));
+  if ([...select.options].some(o => o.value === selected)) select.value = selected;
+  updateVoice(select.value !== selected);
+}
+
+$('search').oninput = () => renderVoices($('voice').value);
+$('voice').onchange = () => updateVoice();
+$('custom').oninput = () => updateVoice();
+$('favorite').onclick = () => {
+  const id = voiceId();
+  if (!/^[a-zA-Z0-9][\w.:-]{0,127}$/.test(id)) return status('请输入有效音色 ID', 'error');
+  if (favorites.has(id)) favorites.delete(id);
+  else favorites.add(id);
+  renderVoices($('voice').value);
+  save();
+};
+function updateStyle() {
+  $('degree').disabled = $('style').value === 'general';
+  $('role').disabled = $('degree').disabled;
+  $('degreeGroup').hidden = $('degree').disabled;
+  if ($('degree').disabled) $('role').value = '';
+}
+$('style').onchange = updateStyle;
+renderVoices(settings.voice || previousForm.voice || catalog[0].id);
+$('custom').value = settings.custom || '';
+updateVoice();
+for (const name of fields) {
+  const el = $(name);
+  const value = settings[name] ?? previousForm[name];
+  if (value === undefined || name === 'voice') continue;
+  if (el.type === 'checkbox') el.checked = value;
+  else if (el.tagName !== 'SELECT' || [...el.options].some(o => o.value === value)) el.value = value;
+}
+updateStyle();
+function draft(text) {
+  if ($('raw').checked) return text.trim();
+  const options = {};
+  for (const key of Object.keys(CLEANING)) {
+    options[key] = key === 'custom_keywords' ? $(key).value : $(key).checked;
+  }
+  return cleanText(text, options);
+}
+
+function updateForm() {
+  for (const el of document.querySelectorAll('output')) el.value = Number($(el.htmlFor[0]).value).toFixed(2);
+  $('cleaning').disabled = $('raw').checked;
+  $('count').textContent = input.value.length.toLocaleString() + ' 字符';
+  if (!$('previewText').hidden) $('previewText').textContent = draft(input.value) || '暂无可朗读的内容';
+}
+updateForm();
+document.addEventListener('input', () => { updateForm(); save(); });
+document.addEventListener('change', save);
+$('preview').onclick = () => {
+  $('previewText').hidden = !$('previewText').hidden;
+  $('preview').setAttribute('aria-expanded', String(!$('previewText').hidden));
+  $('preview').textContent = $('previewText').hidden ? '预览朗读稿' : '收起预览';
+  updateForm();
+};
+$('clear').onclick = () => { input.value = ''; updateForm(); save(); input.focus(); };
+$('pause').onclick = () => {
+  const seconds = $('seconds').valueAsNumber;
+  if (!Number.isFinite(seconds) || !$('seconds').reportValidity()) return;
+  input.setRangeText('<break time="' + seconds + 's"/>', input.selectionStart, input.selectionEnd, 'end');
+  input.focus();
+  updateForm();
+  save();
+};
+
+function apiConfig() {
+  const url = new URL($('baseUrl').value.trim() || location.origin);
+  const local = url.protocol === 'http:' && ['localhost', '127.0.0.1', '[::1]'].includes(url.hostname);
+  if ((url.protocol !== 'https:' && !local) ||
+      url.username || url.password || url.search || url.hash) throw new Error('请使用 HTTPS 服务地址');
+  url.pathname = url.pathname.replace(/\/+$/, '').replace(/\/v1$/, '') + '/v1/audio/speech';
+  const headers = { 'Content-Type': 'application/json' };
+  const key = $('apiKey').value.trim();
+  if (key) headers.Authorization = 'Bearer ' + key;
+  else if (url.origin === location.origin && mode !== 'anonymous') {
+    $('settings').open = true;
+    $('apiKey').focus();
+    throw new Error(mode === 'protected' ? '请先填写 API Key' : '请先为 Worker 配置 API_KEY');
+  }
+  return { url, headers };
+}
+
+// 所有等待都有统一的取消和失败出口，避免事件回调抛错后界面停在加载中。
+function waitFor(target, event, signal) {
+  return new Promise((resolve, reject) => {
+    const done = () => settle(resolve);
+    const fail = () => settle(() => reject(new Error('播放器不可用')));
+    const timer = setTimeout(fail, 6000);
+    function settle(fn) {
+      clearTimeout(timer);
+      target.removeEventListener(event, done);
+      target.removeEventListener('error', fail);
+      signal.removeEventListener('abort', fail);
+      fn();
+    }
+    target.addEventListener(event, done);
+    target.addEventListener('error', fail);
+    signal.addEventListener('abort', fail, { once: true });
+    if (signal.aborted) fail();
+  });
+}
+
+async function openPlayer(signal) {
+  if (!window.MediaSource?.isTypeSupported?.('audio/mpeg')) return null;
+  const source = new MediaSource();
+  const url = URL.createObjectURL(source);
+  const opened = waitFor(source, 'sourceopen', signal);
+  player.src = url;
+  player.hidden = false;
+  player.play().catch(() => {});
+  try {
+    await opened;
+    const buffer = source.addSourceBuffer('audio/mpeg');
+    return {
+      async append(bytes) {
+        buffer.appendBuffer(bytes);
+        await waitFor(buffer, 'updateend', signal);
+      },
+      end() { source.endOfStream(); }
+    };
+  } finally { URL.revokeObjectURL(url); }
+}
+
+function showPlayer(url, play = true) {
+  player.pause();
+  player.removeAttribute('src');
+  player.hidden = !url;
+  if (url) player.src = url;
+  player.load();
+  if (url && play) player.play().catch(() => {});
+}
+
+function batches(text) {
+  const chunks = smartChunkText(text);
+  const result = [];
+  for (let i = 0; i < chunks.length; i += MAX_CHUNKS) {
+    const batch = chunks.slice(i, i + MAX_CHUNKS).join('');
+    if (batch.trim()) result.push(batch);
+  }
+  return result;
+}
+
+async function generate(stream, preview = false) {
+  if (active) return;
+  const job = new AbortController();
+  const { signal } = job;
+  let timer, timedOut = false;
+  const resetTimeout = () => {
+    clearTimeout(timer);
+    timer = setTimeout(() => { timedOut = true; job.abort(); }, 105000);
+  };
+  const buttons = [$('standard'), $('stream'), $('listen')];
+  try {
+    const { url, headers } = apiConfig();
+    const voice = voiceId();
+    if (!voice) throw new Error('请输入音色 ID');
+    const selection = input.value.slice(input.selectionStart, input.selectionEnd);
+    const sample = voice.startsWith('en-') ? 'Hello, this is a short preview of my voice.' : '你好，欢迎试听我的声音。今天的阳光很好，我们一起去散步吧。';
+    const text = draft(preview ? selection || sample : input.value);
+    if (!text) throw new Error('没有可朗读的内容，请检查输入和清理选项');
+    const parts = batches(text);
+    const params = {
+      voice, speed: Number($('speed').value), pitch: Number($('pitch').value),
+      style: $('style').value, role: $('role').value, style_degree: Number($('degree').value),
+      // 本地已清理，旧版服务只认识 cleaning_options。
+      raw: true,
+      cleaning_options: Object.fromEntries(Object.keys(CLEANING).map(k => [k, k === 'custom_keywords' ? '' : false]))
+    };
+    active = job;
+    buttons.forEach(b => b.disabled = true);
+    $('stop').hidden = false;
+    $('progress').hidden = parts.length === 1;
+    $('progress').max = parts.length;
+    $('progress').value = 0;
+    if (previewAudio) URL.revokeObjectURL(previewAudio);
+    previewAudio = null;
+    showPlayer(null);
+    status('正在连接语音服务…');
+    let live;
+    if (stream) {
+      try { live = await openPlayer(signal); }
+      catch { showPlayer(null); }
+    }
+    const audio = [];
+    for (const [i, part] of parts.entries()) {
+      signal.throwIfAborted();
+      const prefix = preview ? '正在试听' : live ? '正在流式生成' : stream ? '已切换为普通生成' : '正在生成';
+      status(prefix + (parts.length > 1 ? ' · 第 ' + (i + 1) + ' / ' + parts.length + ' 批' : '') + '…');
+      resetTimeout();
+      const res = await fetch(url, {
+        method: 'POST', headers, signal, redirect: 'error',
+        body: JSON.stringify({ ...params, input: part, stream: !!live })
+      });
+      if (!res.ok) {
+        if (res.status === 401) $('settings').open = true;
+        const data = await res.json().catch(() => null);
+        throw new Error(data?.error?.message || '请求失败，HTTP ' + res.status);
+      }
+      const reader = res.body.getReader();
+      const before = audio.length;
+      while (true) {
+        resetTimeout();
+        const { done, value } = await reader.read();
+        if (done) break;
+        if (!value.byteLength) continue;
+        audio.push(value);
+        if (live) {
+          try { await live.append(value); }
+          catch {
+            signal.throwIfAborted();
+            live = null;
+            showPlayer(null);
+            status('播放器无法继续流式播放，正在接收完整音频…');
+          }
+        }
+      }
+      if (audio.length === before) throw new Error('服务返回空音频，请检查音色或稍后重试');
+      $('progress').value = i + 1;
+    }
+    signal.throwIfAborted();
+    if (live) {
+      try { live.end(); } catch { live = null; }
+    }
+    const blobUrl = URL.createObjectURL(new Blob(audio, { type: 'audio/mpeg' }));
+    if (preview) previewAudio = blobUrl;
+    else {
+      if (lastAudio) URL.revokeObjectURL(lastAudio);
+      lastAudio = blobUrl;
+      $('download').href = blobUrl;
+      $('download').download = 'tts-' + Date.now() + '.mp3';
+      $('download').hidden = false;
+    }
+    if (!live) showPlayer(blobUrl);
+    $('download').textContent = preview ? '下载上次生成的 MP3' : '下载 MP3';
+    status(preview ? '试听已就绪' : '合成完成，可播放或下载', 'success');
+  } catch (err) {
+    if (active) {
+      showPlayer(lastAudio, false);
+      if (lastAudio) $('download').textContent = '下载上次生成的 MP3';
+    }
+    const msg = timedOut ? '接收超时，请重试' : signal.aborted ? '已停止生成' : err.message;
+    status(msg, signal.aborted && !timedOut ? 'info' : 'error');
+  } finally {
+    clearTimeout(timer);
+    job.abort();
+    active = null;
+    buttons.forEach(b => b.disabled = false);
+    $('stop').hidden = $('progress').hidden = true;
+  }
+}
+
+$('standard').onclick = () => generate(false);
+$('stream').onclick = () => generate(true);
+$('listen').onclick = () => generate(false, true);
+$('stop').onclick = () => active?.abort();
+document.addEventListener('selectionchange', () => {
+  $('listen').textContent = input.selectionStart !== input.selectionEnd ? '试听选段' : '试听音色';
+});

@@ -3,11 +3,8 @@
 
 <head>
   <meta charset="UTF-8" />
-  <meta name="viewport" content="width=device-width, initial-scale=1.0, user-scalable=no" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no" />
   <title>🎙️ TTS 语音合成</title>
-  <!-- Google Fonts 国内镜像：fonts.loli.net（替换 fonts.googleapis.com 即可） -->
-  <link rel="preconnect" href="https://fonts.loli.net" crossorigin />
-  <link href="https://fonts.loli.net/css2?family=Plus+Jakarta+Sans:wght@400;500;600;700&display=swap" rel="stylesheet" />
   <style>
     /* =====================================================================
        Design Tokens — Light Mode Only
@@ -75,7 +72,7 @@
       font-size: 15px;
     }
 
-    [v-cloak] { display: none; }
+    [hidden] { display: none !important; }
 
     /* =====================================================================
        Layout
@@ -170,7 +167,7 @@
       text-transform: uppercase;
     }
 
-    .section-card summary::-webkit-details-marker { display: none; }
+    .section-card summary::-webkit-details-marker { display: none !important; }
 
     .section-card summary:hover {
       background: var(--surface-hover);
@@ -277,7 +274,7 @@
       gap: 0.5rem;
     }
 
-    .pause-input {
+    input.pause-input[type="number"] {
       width: 7em;
       padding: 0.35rem 0.6rem;
       border: 1.5px solid var(--border);
@@ -334,31 +331,6 @@
       gap: 0.25rem;
     }
 
-    .char-count-text {
-      font-size: 0.8rem;
-      color: var(--text-subtle);
-    }
-
-    .char-count-text.warn  { color: var(--warning); }
-    .char-count-text.danger { color: var(--error); }
-
-    .char-bar {
-      height: 3px;
-      border-radius: 2px;
-      background: var(--border);
-      overflow: hidden;
-    }
-
-    .char-bar-fill {
-      height: 100%;
-      border-radius: 2px;
-      background: var(--primary);
-      transition: width 0.2s, background 0.2s;
-    }
-
-    .char-bar-fill.warn   { background: var(--warning); }
-    .char-bar-fill.danger { background: var(--error); }
-
     .clear-btn {
       background: none;
       border: none;
@@ -379,8 +351,8 @@
        ===================================================================== */
     .grid-layout {
       display: grid;
-      grid-template-columns: 1.4fr 1fr 1fr;
-      gap: 1.25rem;
+      grid-template-columns: repeat(auto-fit, minmax(172px, 1fr));
+      gap: .6rem 1.25rem;
     }
 
     /* =====================================================================
@@ -562,13 +534,13 @@
       border-radius: var(--radius-sm);
       font-size: 0.9rem;
       font-weight: 500;
-      display: none;
+      display: flex;
+      overflow-wrap: anywhere;
       align-items: center;
       gap: 0.6rem;
       border: 1px solid transparent;
     }
 
-    .status.show { display: flex; }
 
     .status-info    { background: var(--info-light);    color: var(--info);    border-color: rgba(59,125,216,.2);  }
     .status-success { background: var(--success-light); color: var(--success); border-color: rgba(45,158,107,.2);  }
@@ -591,57 +563,45 @@
     }
 
     /* =====================================================================
-       Spinner
-       ===================================================================== */
-    .spinner {
-      width: 16px;
-      height: 16px;
-      border: 2px solid rgba(255,255,255,0.35);
-      border-radius: 50%;
-      border-top-color: currentColor;
-      animation: spin 0.7s linear infinite;
-      flex-shrink: 0;
-    }
-
-    .btn-generate .spinner {
-      border-color: rgba(0,0,0,0.15);
-      border-top-color: var(--primary);
-    }
-
-    @keyframes spin { to { transform: rotate(360deg); } }
-
-    /* =====================================================================
-       Divider
-       ===================================================================== */
-    .section-divider {
-      height: 1px;
-      background: var(--border);
-      margin: 1.5rem 0;
-    }
-
-    /* =====================================================================
        Responsive
        ===================================================================== */
     @media (max-width: 720px) {
-      .app-container { padding: 0 0 2rem; }
+      body { background: var(--surface); }
+      .app-container { padding: 0; }
 
       .container {
         border-radius: 0;
-        border-left: none;
-        border-right: none;
+        border: none;
         box-shadow: none;
         min-height: 100vh;
       }
 
       .page-header { padding: 1.5rem 1.25rem 1.25rem; }
-      .page-body   { padding: 1.25rem 1.25rem 2rem; }
+      .page-body { padding: 1.25rem 1.25rem calc(2rem + env(safe-area-inset-bottom, 0px)); }
 
-      .grid-layout { grid-template-columns: 1fr; gap: 0; }
-      .button-group { grid-template-columns: 1fr; }
+      .slider-control {
+        display: grid;
+        grid-template-columns: 1fr auto;
+        align-items: center;
+      }
+      .slider-control label { margin: 0; }
+      .slider-control .slider-group { display: contents; }
+      .slider-control .slider-value { grid-area: 1 / 2; }
+      .slider-control input[type="range"] {
+        grid-column: 1 / -1;
+        width: 100%;
+        height: 44px;
+        margin: 0;
+        /* 扩大触控区域，保留 4px 的可见轨道。 */
+        background: linear-gradient(var(--border), var(--border)) center / 100% 4px no-repeat;
+      }
+      .slider-control input[type="range"]::-webkit-slider-thumb { width: 22px; height: 22px; }
+      .slider-control input[type="range"]::-moz-range-thumb { width: 22px; height: 22px; }
+
       .checkbox-grid { grid-template-columns: 1fr 1fr; }
 
-      .label-with-controls { flex-direction: column; align-items: flex-start; gap: 0.5rem; }
-      .pause-controls { align-self: flex-end; }
+      .label-with-controls { flex-wrap: wrap; gap: 0.5rem; }
+      .pause-controls { margin-left: auto; }
     }
 
     @media (max-width: 480px) {
@@ -656,14 +616,56 @@
 
       .checkbox-grid { grid-template-columns: 1fr; }
     }
+    .version { margin-left: auto; font-size: .8rem; color: var(--text-muted); }
+    .row { display: flex; gap: .55rem; align-items: center; flex-wrap: wrap; }
+    .row > input, .row > select { flex: 1 1 140px; min-width: 0; }
+    .row > label { margin: 0; }
+    .row > button, .row > a { min-height: 40px; }
+    .form-group, .slider-group input { min-width: 0; }
+    .hint { color: var(--text-muted); font-size: .82rem; margin: .5rem 0; }
+    .hint:empty { display: none; }
+    .voice-row { display: grid; grid-template-columns: 1fr 1.5fr auto auto; gap: .55rem; }
+    .voice-row > * { min-width: 0; }
+    .voice-row .btn { padding: .7rem .9rem; }
+    .grid-layout > div { min-width: 0; }
+    .page-body { padding-top: 1.4rem; }
+    .page-header { padding-block: 1.4rem; }
+    .section-card { margin-bottom: 1rem; }
+    .form-group { margin-bottom: 1rem; }
+    .button-group { margin-top: 1rem; }
+    .clear-btn { color: var(--text-muted); }
+    input[type="range"]:disabled { opacity: .5; cursor: default; }
+    .slider-group { min-height: 40px; margin: 0; }
+    .slider-group input:focus-visible { outline: 2px solid var(--primary); outline-offset: 5px; }
+    .divider { margin: 1.1rem 0; border: none; border-top: 1px solid var(--border); }
+    .btn, .clear-btn, .btn-insert-pause, .checkbox-item { min-height: 38px; }
+    .btn[aria-pressed="true"] { color: var(--primary); background: var(--primary-light); border-color: var(--primary); }
+    #previewText { white-space: pre-wrap; max-height: 14rem; overflow: auto; word-break: break-word;
+      padding: .8rem; border-radius: var(--radius-sm); border: 1px solid var(--border); background: var(--surface-inset); }
+    #download { text-decoration: none; }
+    #progress { width: 100%; accent-color: var(--primary); margin-top: .75rem; }
+    .status span { flex: 1; }
+    fieldset { margin: 0; border: 0; padding: 0; min-width: 0; }
+    fieldset:disabled { opacity: .55; }
+    .small-toggle { display: inline-flex; gap: .35rem; align-items: center; color: var(--text-muted); font-weight: 500; }
+    input[type="checkbox"] { accent-color: var(--primary); }
+    @media (max-width: 640px) {
+      .voice-row { grid-template-columns: repeat(2,minmax(0,1fr)); }
+      .grid-layout { grid-template-columns: repeat(2,minmax(0,1fr)); }
+      #expression > :last-child { grid-column: 1 / -1; }
+      #expression:has(#roleGroup[hidden]) > :first-child { grid-column: 1 / -1; }
+      .voice-row input, .voice-row select { grid-column: span 2; }
+      .version { display: none; }
+      .btn { padding: .85rem .6rem; }
+    }
+    @media (max-width: 480px) {
+      .grid-layout > .slider-control { grid-column: 1 / -1; }
+    }
   </style>
 </head>
-
-<body>
-  <div id="app" class="app-container">
+<body data-access="__ACCESS_MODE__">
+  <div class="app-container">
     <main class="container">
-
-      <!-- Header -->
       <header class="page-header">
         <div class="header-icon">
           <svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
@@ -677,63 +679,47 @@
           <h1>TTS 语音合成</h1>
           <p>基于 Microsoft Edge TTS · 兼容 OpenAI 格式</p>
         </div>
+        <span class="version">v3.0</span>
       </header>
-
       <div class="page-body">
-
-        <!-- API 配置 -->
-        <details class="section-card">
-          <summary>
-            <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round">
-              <circle cx="12" cy="12" r="3"/><path d="M19.07 4.93a10 10 0 0 1 0 14.14M4.93 4.93a10 10 0 0 0 0 14.14"/>
-            </svg>
-            API 配置
-            <svg class="chevron" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round">
-              <polyline points="6 9 12 15 18 9"/>
-            </svg>
-          </summary>
+        <details class="section-card" id="settings">
+          <summary>API 配置与隐私 <span class="chevron">⌄</span></summary>
           <div class="section-body">
-            <div class="form-group">
-              <label for="baseUrl">API Base URL</label>
-              <input type="text" id="baseUrl" v-model="config.baseUrl" @input="saveConfig" placeholder="https://your-worker.workers.dev" />
-            </div>
-            <div class="form-group">
-              <label for="apiKey">API Key</label>
-              <input type="password" id="apiKey" v-model="config.apiKey" @input="saveConfig" placeholder="sk-..." />
+            <label for="baseUrl">服务地址</label>
+            <input type="text" id="baseUrl" autocomplete="off" spellcheck="false">
+            <p class="hint" id="accessHint"></p>
+            <p class="hint" id="legacy" hidden>检测到旧版保存的数据。请先备份需要的草稿，再点“清除本地数据”移除旧记录。</p>
+            <label for="apiKey">API Key</label>
+            <input type="password" id="apiKey" autocomplete="off" placeholder="部署时设置的密钥">
+            <p class="hint">合成时文本会发送到指定服务及微软。记住的密钥和草稿以明文保存在这台设备上。</p>
+            <div class="row">
+              <label class="small-toggle"><input type="checkbox" id="rememberKey">记住密钥</label>
+              <label class="small-toggle"><input type="checkbox" id="rememberText">保存草稿</label>
+              <button class="clear-btn" id="forget">清除本地数据</button>
             </div>
           </div>
         </details>
-
-        <!-- 输入文本 -->
         <div class="form-group">
           <div class="label-with-controls">
             <label for="inputText">输入文本</label>
             <div class="pause-controls">
-              <input type="number" v-model.number="pauseTime" min="0.01" max="100" step="0.01"
-                placeholder="停顿秒数" class="pause-input" />
-              <button type="button" @click="insertPause" class="btn-insert-pause">
-                插入停顿
-              </button>
+              <input type="number" id="seconds" aria-label="停顿秒数" min="0.01" max="20" step=".01" value="1" class="pause-input">
+              <button id="pause" class="btn-insert-pause">插入停顿（秒）</button>
             </div>
           </div>
-          <textarea id="inputText" ref="textareaRef" v-model="form.inputText" @input="saveForm"
-            placeholder="在此输入要转换的文本…"></textarea>
+          <textarea id="inputText" placeholder="粘贴文章，或选中一段文字试听…" autocomplete="off"></textarea>
           <div class="textarea-footer">
-            <div class="char-counter" v-cloak>
-              <span class="char-count-text" :class="charCountClass">{{ charCount }} 字符</span>
-              <div class="char-bar">
-                <div class="char-bar-fill" :class="charCountClass" :style="{ width: charBarWidth }"></div>
-              </div>
-            </div>
-            <button class="clear-btn" @click="clearText">清除</button>
+            <span class="char-counter hint" id="count"></span>
+            <button class="clear-btn" id="preview" aria-expanded="false" aria-controls="previewText">预览朗读稿</button>
+            <button class="clear-btn" id="clear">清空</button>
           </div>
+          <div id="previewText" hidden></div>
         </div>
-
-        <!-- 音色 / 语速 / 音调 -->
-        <div class="grid-layout">
-          <div class="form-group">
-            <label for="voice">音色</label>
-            <select id="voice" v-model="form.voice" @change="saveForm">
+        <div class="form-group">
+          <label for="voice">音色</label>
+          <div class="voice-row">
+            <input id="search" aria-label="搜索音色" placeholder="搜索名称或语言" type="text">
+            <select id="voice">
               <!-- 普通话女声 · 按热门程度排序 -->
               <optgroup label="普通话 · 女声">
                 <option value="zh-CN-XiaoxiaoNeural">晓晓（多风格 · 最热门）</option>
@@ -813,329 +799,64 @@
                 <option value="en-US-JacobNeural">Jacob</option>
               </optgroup>
             </select>
+            <button class="btn btn-generate" id="favorite" aria-pressed="false">☆ 收藏</button>
+            <button class="btn btn-download" id="listen">试听音色</button>
           </div>
-          <div class="form-group">
-            <label>语速</label>
-            <div class="slider-group">
-              <input type="range" v-model.number="form.speed" @input="saveForm" min="0.25" max="2.0" step="0.05" />
-              <span class="slider-value" v-cloak>{{ speedDisplay }}</span>
-            </div>
+          <p class="hint" id="voiceHint"></p>
+          <input id="custom" type="text" placeholder="输入微软音色 ID，例如 ja-JP-NanamiNeural" aria-label="自定义音色 ID" hidden>
+        </div>
+        <div class="grid-layout">
+          <div class="slider-control">
+            <label for="speed">语速</label>
+            <div class="slider-group"><input type="range" id="speed" min=".25" max="2" step=".05" value="1"><output class="slider-value" for="speed"></output></div>
           </div>
-          <div class="form-group">
-            <label>音调</label>
-            <div class="slider-group">
-              <input type="range" v-model.number="form.pitch" @input="saveForm" min="0.5" max="1.5" step="0.05" />
-              <span class="slider-value" v-cloak>{{ pitchDisplay }}</span>
-            </div>
+          <div class="slider-control">
+            <label for="pitch">音调</label>
+            <div class="slider-group"><input type="range" id="pitch" min=".5" max="1.5" step=".05" value="1"><output class="slider-value" for="pitch"></output></div>
           </div>
         </div>
-
-        <!-- 高级清理选项 -->
+        <hr class="divider">
+        <div class="grid-layout form-group" id="expression">
+          <div><label for="style">表达风格</label><select id="style"></select></div>
+          <div id="roleGroup"><label for="role">角色</label><select id="role"></select></div>
+          <div id="degreeGroup" class="slider-control">
+            <label for="degree">风格强度</label>
+            <div class="slider-group"><input type="range" id="degree" min=".01" max="2" step=".01" value="1"><output class="slider-value" for="degree"></output></div>
+          </div>
+        </div>
         <details class="section-card">
-          <summary>
-            <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round">
-              <polyline points="22 12 18 12 15 21 9 3 6 12 2 12"/>
-            </svg>
-            高级文本清理
-            <svg class="chevron" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round">
-              <polyline points="6 9 12 15 18 9"/>
-            </svg>
-          </summary>
+          <summary>文本清理 <span class="chevron">⌄</span></summary>
           <div class="section-body">
-            <div class="checkbox-grid">
-              <label class="checkbox-item">
-                <input type="checkbox" v-model="form.cleaning.removeMarkdown" @change="saveForm" />
-                移除 Markdown
-              </label>
-              <label class="checkbox-item">
-                <input type="checkbox" v-model="form.cleaning.removeEmoji" @change="saveForm" />
-                移除 Emoji
-              </label>
-              <label class="checkbox-item">
-                <input type="checkbox" v-model="form.cleaning.removeUrls" @change="saveForm" />
-                移除 URL
-              </label>
-              <label class="checkbox-item">
-                <input type="checkbox" v-model="form.cleaning.removeLineBreaks" @change="saveForm" />
-                移除空白换行
-              </label>
-              <label class="checkbox-item">
-                <input type="checkbox" v-model="form.cleaning.removeCitation" @change="saveForm" />
-                移除引用数字
-              </label>
-            </div>
-            <div class="form-group" style="margin-top: 1rem;">
-              <label for="customKeywords">自定义移除关键词（逗号分隔）</label>
-              <input type="text" id="customKeywords" v-model="form.cleaning.customKeywords"
-                @input="saveForm" placeholder="例如：广告词,品牌名" />
-            </div>
+            <label class="small-toggle"><input id="raw" type="checkbox">原文模式，跳过全部清理</label>
+            <fieldset id="cleaning">
+              <div class="checkbox-grid">
+                <label class="checkbox-item"><input type="checkbox" id="remove_markdown" checked>移除 Markdown</label>
+                <label class="checkbox-item"><input type="checkbox" id="remove_emoji" checked>移除表情</label>
+                <label class="checkbox-item"><input type="checkbox" id="remove_urls" checked>移除 URL</label>
+                <label class="checkbox-item"><input type="checkbox" id="remove_line_breaks" checked>合并空白与换行</label>
+                <label class="checkbox-item"><input type="checkbox" id="remove_citation_numbers" checked>移除引用 [1]、【2】</label>
+              </div>
+              <label for="custom_keywords">移除关键词（逗号分隔）</label>
+              <input type="text" id="custom_keywords" maxlength="500" placeholder="广告词，品牌名">
+            </fieldset>
           </div>
         </details>
-
-        <!-- 操作按钮 -->
         <div class="button-group">
-          <button class="btn btn-generate" v-cloak :disabled="isLoading" @click="generateSpeech(false)">
-            <span v-if="isLoading && !isStreaming" class="spinner"></span>
-            <svg v-else width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round">
-              <polygon points="5 3 19 12 5 21 5 3"/>
-            </svg>
-            {{ isLoading && !isStreaming ? '生成中…' : '生成语音' }}
-          </button>
-          <button class="btn btn-stream" v-cloak :disabled="isLoading" @click="generateSpeech(true)">
-            <span v-if="isLoading && isStreaming" class="spinner"></span>
-            <svg v-else width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round">
-              <path d="M13 2L3 14h9l-1 8 10-12h-9l1-8z"/>
-            </svg>
-            {{ isLoading && isStreaming ? '流式播放中…' : '流式生成' }}
-          </button>
+          <button class="btn btn-generate" id="standard">生成语音</button>
+          <button class="btn btn-stream" id="stream">流式生成</button>
         </div>
-
-        <!-- 状态提示 -->
-        <div class="status" :class="['status-' + status.type, { show: status.show }]" v-cloak>
-          {{ status.message }}
+        <div class="status" id="status" role="status" hidden>
+          <span id="message"></span><button class="btn btn-generate" id="stop" hidden>停止生成</button>
         </div>
-
-        <!-- 播放器 -->
-        <audio ref="audioPlayer" controls v-show="audioSrc" v-cloak :src="audioSrc"
-          @loadstart="onAudioLoadStart" @canplay="onAudioCanPlay"></audio>
-
-        <!-- 下载 -->
-        <div v-if="showDownloadBtn" class="download-section" v-cloak>
-          <button class="btn btn-download" @click="downloadAudio">
-            <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round">
-              <path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/>
-              <polyline points="7 10 12 15 17 10"/>
-              <line x1="12" y1="15" x2="12" y2="3"/>
-            </svg>
-            下载音频
-          </button>
-        </div>
-
-      </div><!-- /.page-body -->
+        <progress id="progress" hidden aria-label="合成批次"></progress>
+        <audio id="player" controls hidden></audio>
+        <div class="download-section"><a class="btn btn-download" id="download" hidden>下载 MP3</a></div>
+      </div>
     </main>
   </div>
-
-  <!-- Vue 3 CDN (unpkg 在国内一般可访问) -->
-  <script src="https://unpkg.com/vue@3.5.33/dist/vue.global.prod.js"></script>
-
   <script>
-    const { createApp } = Vue;
-    const CHAR_WARN  = 10000;
-    const CHAR_LIMIT = 15000;
-
-    createApp({
-      data() {
-        return {
-          isLoading: false,
-          isStreaming: false,
-          audioSrc: '',
-          downloadUrl: '',
-          showDownloadBtn: false,
-          pauseTime: 1.0,
-          config: {
-            baseUrl: '',
-            apiKey: ''
-          },
-          form: {
-            inputText: '',
-            voice: 'zh-CN-XiaoxiaoNeural',
-            speed: 1.0,
-            pitch: 1.0,
-            cleaning: {
-              removeMarkdown: true,
-              removeEmoji: true,
-              removeUrls: true,
-              removeLineBreaks: true,
-              removeCitation: true,
-              customKeywords: ''
-            }
-          },
-          status: { show: false, message: '', type: 'info' }
-        };
-      },
-      computed: {
-        charCount()    { return this.form.inputText.length; },
-        speedDisplay() { return this.form.speed.toFixed(2); },
-        pitchDisplay() { return this.form.pitch.toFixed(2); },
-        charCountClass() {
-          if (this.charCount >= CHAR_LIMIT) return 'danger';
-          if (this.charCount >= CHAR_WARN)  return 'warn';
-          return '';
-        },
-        charBarWidth() {
-          const pct = Math.min(this.charCount / CHAR_LIMIT * 100, 100);
-          return pct + '%';
-        }
-      },
-      methods: {
-        loadConfig() {
-          try {
-            const saved = localStorage.getItem('tts_config');
-            if (saved) {
-              this.config = { ...this.config, ...JSON.parse(saved) };
-              if (this.config.baseUrl.endsWith('/')) {
-                this.config.baseUrl = this.config.baseUrl.slice(0, -1);
-              }
-            }
-          } catch (e) { console.warn('Failed to load config:', e); }
-        },
-        saveConfig() {
-          try { localStorage.setItem('tts_config', JSON.stringify(this.config)); }
-          catch (e) { console.warn('Failed to save config:', e); }
-        },
-        loadForm() {
-          try {
-            const saved = localStorage.getItem('tts_form');
-            if (saved) this.form = { ...this.form, ...JSON.parse(saved) };
-          } catch (e) { console.warn('Failed to load form:', e); }
-        },
-        saveForm() {
-          try { localStorage.setItem('tts_form', JSON.stringify(this.form)); }
-          catch (e) { console.warn('Failed to save form:', e); }
-        },
-        clearText() { this.form.inputText = ''; this.saveForm(); },
-        downloadAudio() {
-          if (!this.downloadUrl) return;
-          const link = document.createElement('a');
-          link.href = this.downloadUrl;
-          const ts = new Date().toLocaleString('sv').replace(/[: ]/g, '-');
-          link.download = 'tts-' + ts + '.mp3';
-          document.body.appendChild(link);
-          link.click();
-          document.body.removeChild(link);
-        },
-        updateStatus(message, type = 'info') {
-          this.status = { show: true, message, type };
-        },
-        getRequestBody() {
-          return {
-            voice: this.form.voice,
-            input: this.form.inputText.trim(),
-            speed: this.form.speed,
-            pitch: this.form.pitch,
-            cleaning_options: {
-              remove_markdown:        this.form.cleaning.removeMarkdown,
-              remove_emoji:           this.form.cleaning.removeEmoji,
-              remove_urls:            this.form.cleaning.removeUrls,
-              remove_line_breaks:     this.form.cleaning.removeLineBreaks,
-              remove_citation_numbers: this.form.cleaning.removeCitation,
-              custom_keywords:        this.form.cleaning.customKeywords,
-            }
-          };
-        },
-        async generateSpeech(isStream) {
-          const baseUrl = this.config.baseUrl.trim();
-          const apiKey  = this.config.apiKey.trim();
-          const text    = this.form.inputText.trim();
-          if (!baseUrl || !apiKey || !text) {
-            this.updateStatus('请填写 API 配置和输入文本', 'error');
-            return;
-          }
-          const body = { ...this.getRequestBody(), stream: isStream };
-          this.isLoading    = true;
-          this.isStreaming  = isStream;
-          this.audioSrc     = '';
-          this.showDownloadBtn = false;
-          if (this.downloadUrl) { URL.revokeObjectURL(this.downloadUrl); this.downloadUrl = ''; }
-          this.updateStatus('正在连接服务器…', 'info');
-          try {
-            if (isStream) await this.playStreamWithMSE(baseUrl, apiKey, body);
-            else          await this.playStandard(baseUrl, apiKey, body);
-          } catch (err) {
-            console.error(err);
-            this.updateStatus('错误：' + err.message, 'error');
-          } finally {
-            this.isLoading   = false;
-            this.isStreaming = false;
-          }
-        },
-        async playStandard(baseUrl, apiKey, body) {
-          const res = await fetch(baseUrl + '/v1/audio/speech', {
-            method: 'POST',
-            headers: { 'Authorization': 'Bearer ' + apiKey, 'Content-Type': 'application/json' },
-            body: JSON.stringify(body)
-          });
-          if (!res.ok) {
-            const d = await res.json();
-            throw new Error(d.error?.message || 'HTTP ' + res.status);
-          }
-          const blob = await res.blob();
-          this.audioSrc    = URL.createObjectURL(blob);
-          this.downloadUrl = this.audioSrc;
-          this.showDownloadBtn = true;
-          this.updateStatus('生成完毕，正在播放…', 'success');
-          this.$nextTick(() => this.$refs.audioPlayer.play().catch(() => {}));
-        },
-        async playStreamWithMSE(baseUrl, apiKey, body) {
-          const mediaSource = new MediaSource();
-          this.audioSrc = URL.createObjectURL(mediaSource);
-          const audioChunks = [];
-          return new Promise((resolve, reject) => {
-            mediaSource.addEventListener('sourceopen', async () => {
-              URL.revokeObjectURL(this.audioSrc);
-              const sb = mediaSource.addSourceBuffer('audio/mpeg');
-              try {
-                const res = await fetch(baseUrl + '/v1/audio/speech', {
-                  method: 'POST',
-                  headers: { 'Authorization': 'Bearer ' + apiKey, 'Content-Type': 'application/json' },
-                  body: JSON.stringify(body)
-                });
-                if (!res.ok) {
-                  const d = await res.json();
-                  throw new Error(d.error?.message || 'HTTP ' + res.status);
-                }
-                this.updateStatus('已连接，正在接收数据…', 'info');
-                this.$nextTick(() => this.$refs.audioPlayer.play().catch(() => {}));
-                const reader = res.body.getReader();
-                const pump = async () => {
-                  const { done, value } = await reader.read();
-                  if (done) {
-                    if (mediaSource.readyState === 'open' && !sb.updating) mediaSource.endOfStream();
-                    this.downloadUrl = URL.createObjectURL(new Blob(audioChunks, { type: 'audio/mpeg' }));
-                    this.showDownloadBtn = true;
-                    this.updateStatus('播放完毕，可下载保存', 'success');
-                    resolve();
-                    return;
-                  }
-                  audioChunks.push(value.slice());
-                  if (sb.updating) {
-                    await new Promise(r => sb.addEventListener('updateend', r, { once: true }));
-                  }
-                  sb.appendBuffer(value);
-                  this.updateStatus('正在流式播放…', 'success');
-                };
-                sb.addEventListener('updateend', pump);
-                await pump();
-              } catch (err) {
-                this.updateStatus('错误：' + err.message, 'error');
-                if (mediaSource.readyState === 'open') try { mediaSource.endOfStream(); } catch (_) {}
-                reject(err);
-              }
-            }, { once: true });
-          });
-        },
-        onAudioLoadStart() {},
-        onAudioCanPlay() {},
-        insertPause() {
-          const ta = this.$refs.textareaRef;
-          if (!ta) return;
-          if (!this.pauseTime || this.pauseTime <= 0 || this.pauseTime > 100) {
-            alert('停顿时间必须在 0.01 到 100 秒之间');
-            return;
-          }
-          const s = ta.selectionStart, e = ta.selectionEnd;
-          const tag = '<break time="' + this.pauseTime + 's"/>';
-          this.form.inputText = this.form.inputText.slice(0, s) + tag + this.form.inputText.slice(e);
-          this.$nextTick(() => { ta.focus(); ta.setSelectionRange(s + tag.length, s + tag.length); });
-        }
-      },
-      mounted() { this.loadConfig(); this.loadForm(); },
-      beforeUnmount() {
-        if (this.audioSrc)   URL.revokeObjectURL(this.audioSrc);
-        if (this.downloadUrl && this.downloadUrl !== this.audioSrc) URL.revokeObjectURL(this.downloadUrl);
-      }
-    }).mount('#app');
+    // @include text.js
+    // @include app.js
   </script>
 </body>
-
 </html>
