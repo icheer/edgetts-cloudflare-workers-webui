@@ -181,6 +181,9 @@
 
     .section-card summary .chevron {
       margin-left: auto;
+      flex: none;
+      display: grid;
+      place-items: center;
       width: 16px;
       height: 16px;
       color: var(--text-subtle);
@@ -202,7 +205,6 @@
     .form-group {
       margin-bottom: 1.25rem;
     }
-    .form-group:last-child { margin-bottom: 0; }
 
     label {
       display: block;
@@ -661,6 +663,81 @@
     @media (max-width: 480px) {
       .grid-layout > .slider-control { grid-column: 1 / -1; }
     }
+    /* 快速合成与本机长文项目 */
+    .workspace-tools, .book-row, .history-item {
+      display: flex;
+      align-items: center;
+      flex-wrap: wrap;
+      gap: .55rem;
+    }
+    .workspace-tools { margin-bottom: 1rem; }
+    .mode-switch { display: flex; padding: 3px; gap: 2px; border-radius: 12px; background: var(--surface-inset); margin-right: auto; }
+    .mode-switch button, .book-action {
+      border: 0; background: transparent; color: var(--text-muted); cursor: pointer;
+      padding: .45rem .7rem; min-height: 36px; border-radius: 9px; font: 600 .85rem var(--font);
+    }
+    .mode-switch [aria-pressed="true"] { background: var(--surface); color: var(--primary); box-shadow: var(--shadow-sm); }
+    .book-action { color: var(--primary); }
+    .book-action:hover { background: var(--primary-light); }
+    .book-action:disabled { color: var(--text-subtle); cursor: default; }
+    .book-row > input, .book-row > select { flex: 1 1 10rem; min-width: 0; }
+    #dictionary { min-height: 6rem; }
+    .book-row .btn, .download-section .btn { font-size: .86rem; padding: .65rem .85rem; min-height: 40px; }
+    .download-section { gap: .5rem; flex-wrap: wrap; }
+    .reading-panel { border: 1px solid var(--border); border-radius: var(--radius-md); overflow: hidden; }
+    .reading-tools { padding: 1rem; background: var(--surface-inset); }
+    .reading-tools .book-row + .book-row { margin-top: .7rem; }
+    .reading-tools audio { margin-top: .6rem; }
+    #bookNote, #historyNote { overflow-wrap: anywhere; margin-bottom: 0; }
+    .reading-panel [data-error], #historyNote[data-error] { color: var(--error); }
+    #segments { max-height: 26rem; overflow: auto; }
+    .passage { display: flex; gap: .5rem; align-items: center; border-top: 1px solid var(--border); padding: .65rem .8rem; }
+    .passage[aria-current="true"] { background: var(--primary-light); }
+    .passage[aria-current="true"] .line-text { color: var(--primary); font-weight: 600; }
+    .line-text {
+      flex: 1; min-width: 0; text-align: left; padding: 0; font: inherit; color: inherit;
+      cursor: pointer; overflow-wrap: anywhere; white-space: pre-wrap; background: none; border: 0;
+    }
+    .line-text small { display: block; font-size: .76rem; color: var(--text-muted); margin-bottom: .2rem; }
+    .passage .book-action { padding: .3rem; }
+    #pager { justify-content: center; border-top: 1px solid var(--border); }
+    dialog { width: min(90vw, 540px); max-height: 80vh; border: 0; border-radius: var(--radius-md); color: var(--text); padding: 1.25rem; }
+    dialog::backdrop { background: rgba(35,25,18,.32); }
+    .history-item { flex-wrap: nowrap; padding: .7rem 0; border-bottom: 1px solid var(--border); }
+    .history-item small { font-weight: 400; }
+    #bookProgress { width: 100%; height: 6px; accent-color: var(--primary); }
+    #castList { display: flex; flex-wrap: wrap; gap: .45rem; margin: .65rem 0 1rem; }
+    #castList button { border: 1px solid var(--border); text-align: left; max-width: 100%; overflow-wrap: anywhere; }
+    #castList small { display: block; color: var(--text-muted); font-weight: 400; }
+    #partForm { display: grid; gap: .85rem; }
+    #partForm > * { min-width: 0; overflow-wrap: anywhere; }
+    #partForm .book-row > label { flex: 1; min-width: 0; }
+    #partForm label { margin: 0; }
+    #partForm label > * { margin-top: .3rem; }
+    #partForm .hint { margin: 0; }
+    #partForm input, #partForm select { font-size: 1rem; }
+    #partForm .book-row:last-child { justify-content: flex-end; }
+    #partReset { margin-right: auto; }
+    #scriptExports { margin-top: .7rem; gap: .35rem; }
+    #scriptExports .book-action { padding-inline: .55rem; }
+    #importFolder { margin-bottom: .55rem; }
+    #chapter[hidden] + #bookRun, #chapter[hidden] ~ #bookStop { flex: 1; }
+    #scriptExports .book-action { background: var(--surface); }
+    #scriptHint { margin-top: .45rem; }
+    #studioMode { white-space: nowrap; }
+    @media (max-width: 520px) {
+      .workspace-tools, .book-row { gap: .4rem; }
+      .workspace-tools button { font-size: .82rem; padding-inline: .42rem; }
+      .mode-switch { flex: 1 1 100%; }
+      .mode-switch button { flex: 1; }
+      .workspace-tools > button { padding: 0 .75rem; background: var(--surface-inset); }
+      .reading-tools { padding: .8rem; }
+      .reading-tools .book-row > select { flex: 1 1 0; }
+      .reading-tools .book-row .btn { flex: 1; white-space: nowrap; }
+      .reading-tools .book-row:first-child .btn { flex: none; }
+      .passage { flex-wrap: wrap; justify-content: flex-end; gap: .15rem .7rem; }
+      .line-text { flex-basis: 100%; }
+    }
   </style>
 </head>
 <body data-access="__ACCESS_MODE__">
@@ -679,11 +756,54 @@
           <h1>TTS 语音合成</h1>
           <p>基于 Microsoft Edge TTS · 兼容 OpenAI 格式</p>
         </div>
-        <span class="version">v3.0</span>
+        <span class="version">v4.0</span>
       </header>
       <div class="page-body">
+        <div class="workspace-tools">
+          <div class="mode-switch" role="group" aria-label="合成方式">
+            <button id="quickMode" aria-pressed="true">快速合成</button>
+            <button id="bookMode" aria-pressed="false">长文朗读</button>
+            <button id="studioMode" aria-pressed="false">配音台本</button>
+          </div>
+          <input id="fileInput" type="file" accept=".txt,.md,.markdown,.csv,.tsv,.mp3" multiple hidden>
+          <button class="book-action" id="importFile">导入文件</button>
+          <button class="book-action" id="historyOpen">本机历史</button>
+        </div>
+        <dialog id="historyDialog" aria-labelledby="historyHeading">
+          <div class="book-row">
+            <strong id="historyHeading" style="margin-right:auto">本机历史</strong>
+            <button class="clear-btn" id="historyClear">清空历史</button>
+            <button class="book-action" id="historyClose">关闭</button>
+          </div>
+          <p class="hint" id="historyNote" role="status"></p>
+          <div id="historyList"></div>
+        </dialog>
+        <dialog id="partDialog" aria-labelledby="partHeading">
+          <form id="partForm">
+            <strong id="partHeading"></strong>
+            <p class="hint" id="partHint"></p>
+            <label>音色<select id="partVoice"></select></label>
+            <input type="text" id="partCustom" aria-label="自定义音色 ID" placeholder="微软音色 ID" maxlength="128" hidden>
+            <div class="book-row">
+              <label>表达风格<select id="partStyle"></select></label>
+              <label id="partDegreeLabel">风格强度<input type="number" id="partDegree" min=".01" max="2" step="any" required></label>
+            </div>
+            <div class="book-row">
+              <label>语速<input type="number" id="partSpeed" min=".25" max="2" step="any" required></label>
+              <label>音调<input type="number" id="partPitch" min=".5" max="1.5" step="any" required></label>
+            </div>
+            <label>句后停顿（毫秒）<input type="number" id="partGap" min="0" max="20000" step="1" required></label>
+            <p class="hint">停顿按 24 毫秒取整，最后一句自动省略。只调整停顿无需重录。</p>
+            <div class="book-row">
+              <button class="book-action" id="partReset" type="button">跟随角色</button>
+              <button class="book-action" id="partCancel" type="button">取消</button>
+              <button class="btn btn-generate" type="submit">应用</button>
+            </div>
+          </form>
+        </dialog>
+        <fieldset id="editor">
         <details class="section-card" id="settings">
-          <summary>API 配置与隐私 <span class="chevron">⌄</span></summary>
+          <summary>API 配置与隐私 <span class="chevron" aria-hidden="true"><svg width="12" height="8" viewBox="0 0 12 8" fill="none"><path d="M1 1.5 6 6.5 11 1.5" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"/></svg></span></summary>
           <div class="section-body">
             <label for="baseUrl">服务地址</label>
             <input type="text" id="baseUrl" autocomplete="off" spellcheck="false">
@@ -699,6 +819,15 @@
             </div>
           </div>
         </details>
+        <div id="bookInfo" class="form-group" hidden>
+          <div class="book-row">
+            <input type="text" id="bookTitle" maxlength="80" placeholder="作品名称（用于下载文件名）" aria-label="作品名称">
+            <button class="book-action" id="newBook">新建</button>
+            <button class="btn btn-generate" id="saveBook">保存至本机</button>
+          </div>
+          <p class="hint" id="saveHint"></p>
+          <label class="small-toggle"><input type="checkbox" id="skipCode" checked>跳过 Markdown 围栏代码块</label>
+        </div>
         <div class="form-group">
           <div class="label-with-controls">
             <label for="inputText">输入文本</label>
@@ -706,6 +835,9 @@
               <input type="number" id="seconds" aria-label="停顿秒数" min="0.01" max="20" step=".01" value="1" class="pause-input">
               <button id="pause" class="btn-insert-pause">插入停顿（秒）</button>
             </div>
+          </div>
+          <div id="scriptGuide" hidden>
+            <p class="hint" id="scriptHint">一行一句，按“角色名：台词”填写。无前缀的行由旁白朗读。<button class="book-action" id="sampleScript">填入示例</button></p>
           </div>
           <textarea id="inputText" placeholder="粘贴文章，或选中一段文字试听…" autocomplete="off"></textarea>
           <div class="textarea-footer">
@@ -715,6 +847,14 @@
           </div>
           <div id="previewText" hidden></div>
         </div>
+        <div id="castPanel" hidden>
+          <strong>角色配音</strong>
+          <p class="hint">点击角色设置默认声音，点下方台词的“配音”可单独调整这一句。</p>
+          <div id="castList"></div>
+          <input type="file" id="folderInput" webkitdirectory multiple hidden>
+          <button class="book-action" id="importFolder" hidden>导入播客文件夹</button>
+        </div>
+        <div id="globalSpeech">
         <div class="form-group">
           <label for="voice">音色</label>
           <div class="voice-row">
@@ -824,8 +964,9 @@
             <div class="slider-group"><input type="range" id="degree" min=".01" max="2" step=".01" value="1"><output class="slider-value" for="degree"></output></div>
           </div>
         </div>
+        </div>
         <details class="section-card">
-          <summary>文本清理 <span class="chevron">⌄</span></summary>
+          <summary>文本清理 <span class="chevron" aria-hidden="true"><svg width="12" height="8" viewBox="0 0 12 8" fill="none"><path d="M1 1.5 6 6.5 11 1.5" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"/></svg></span></summary>
           <div class="section-body">
             <label class="small-toggle"><input id="raw" type="checkbox">原文模式，跳过全部清理</label>
             <fieldset id="cleaning">
@@ -841,7 +982,46 @@
             </fieldset>
           </div>
         </details>
-        <div class="button-group">
+        <details class="section-card" id="pronunciation">
+          <summary>读音词典 <span class="chevron" aria-hidden="true"><svg width="12" height="8" viewBox="0 0 12 8" fill="none"><path d="M1 1.5 6 6.5 11 1.5" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"/></svg></span></summary>
+          <div class="section-body">
+            <label for="dictionary">每行填写一条「原词=读法」，只修改朗读稿</label>
+            <textarea id="dictionary" maxlength="5000" placeholder="重庆=虫庆&#10;API=诶 皮 艾"></textarea>
+            <p class="hint">较长的原词优先匹配。原文模式会跳过词典。</p>
+          </div>
+        </details>
+        </fieldset>
+        <section class="reading-panel" id="bookPanel" aria-label="分段朗读" hidden>
+          <div class="reading-tools">
+            <div class="book-row">
+              <select id="chapter" aria-label="选择章节"></select>
+              <button id="bookRun" class="btn btn-stream">生成全文</button>
+              <button id="bookStop" class="btn btn-generate" hidden>停止生成</button>
+            </div>
+            <div class="book-row">
+              <button class="btn btn-generate" id="bookPlay">连续播放</button>
+              <button class="btn btn-download" id="bookExport">下载全文</button>
+            </div>
+            <div class="book-row" id="scriptExports" hidden>
+              <span class="hint">导出</span>
+              <button class="book-action" id="exportTxt">文字稿</button>
+              <button class="book-action" id="exportCsv">lines.csv</button>
+              <button class="book-action" id="exportZip" title="打包 lines.csv 和已生成的录音">台本与录音 ZIP</button>
+              <button class="book-action" id="exportSrt">SRT</button>
+              <button class="book-action" id="exportVtt">VTT</button>
+            </div>
+            <progress id="bookProgress" aria-label="当前范围已完成段数" max="1" value="0"></progress>
+            <p class="hint" id="bookNote" role="status"></p>
+            <audio id="bookPlayer" controls hidden></audio>
+          </div>
+          <div id="segments"></div>
+          <div class="book-row" id="pager" hidden>
+            <button class="book-action" id="prevPage">上一页</button>
+            <span class="hint" id="pageNumber"></span>
+            <button class="book-action" id="nextPage">下一页</button>
+          </div>
+        </section>
+        <div class="button-group" id="quickActions">
           <button class="btn btn-generate" id="standard">生成语音</button>
           <button class="btn btn-stream" id="stream">流式生成</button>
         </div>
@@ -850,13 +1030,21 @@
         </div>
         <progress id="progress" hidden aria-label="合成批次"></progress>
         <audio id="player" controls hidden></audio>
-        <div class="download-section"><a class="btn btn-download" id="download" hidden>下载 MP3</a></div>
+        <div class="download-section" id="quickDownloads">
+          <a class="btn btn-download" id="download" hidden>下载 MP3</a>
+          <button class="btn btn-generate" id="quickSave" hidden>保存至本机</button>
+        </div>
       </div>
     </main>
   </div>
   <script>
     // @include text.js
+    // @include reading.js
+    // @include studio.js
+    // @include library.js
     // @include app.js
+    // @include book.js
+    // @include cast.js
   </script>
 </body>
 </html>

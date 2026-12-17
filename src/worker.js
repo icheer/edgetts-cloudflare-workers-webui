@@ -1,4 +1,4 @@
-// Edge TTS · v3.0.0 · Cloudflare Module Worker
+// Edge TTS · v4.0.0 · Cloudflare Module Worker
 // @include text.js
 // OpenAI 语音映射到 Microsoft 语音（13 个官方 voice 全覆盖）
 const OPENAI_VOICE_MAP = {

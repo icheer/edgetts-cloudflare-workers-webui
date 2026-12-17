@@ -3,8 +3,8 @@ const $ = id => document.getElementById(id);
 const input = $('inputText');
 const player = $('player');
 const mode = document.body.dataset.access;
-const storageKey = 'edge_tts_v3';
-let active, lastAudio, previewAudio;
+let active, lastAudio, previewAudio, quickRecord;
+let inBook = false;
 
 function status(message, type = 'info') {
   $('status').hidden = false;
@@ -12,32 +12,34 @@ function status(message, type = 'info') {
   $('message').textContent = message;
 }
 
-function load(key) {
-  try { return JSON.parse(localStorage.getItem(key)) || {}; }
-  catch { return {}; }
-}
-
-const settings = load(storageKey);
+const saved = preferences.load();
+const settings = saved ?? {};
 const favorites = new Set(Array.isArray(settings.favorites) ? settings.favorites : []);
 const fields = ['speed', 'pitch', 'voice', 'custom', 'style', 'role', 'degree', 'raw', ...Object.keys(CLEANING)];
-function save() {
-  const data = { favorites: [...favorites], baseUrl: $('baseUrl').value };
+function formValues(includeText) {
+  const data = {};
   for (const name of fields) {
-    if (name === 'custom_keywords' && !$('rememberText').checked) continue;
+    if (name === 'custom_keywords' && !includeText) continue;
     const el = $(name);
     data[name] = el.type === 'checkbox' ? el.checked : el.value;
   }
+  if (includeText) data.dictionary = $('dictionary').value;
+  return data;
+}
+function save() {
+  const data = { ...formValues($('rememberText').checked), favorites: [...favorites], baseUrl: $('baseUrl').value };
   if ($('rememberKey').checked) data.apiKey = $('apiKey').value;
   if ($('rememberText').checked) data.text = input.value;
-  try { localStorage.setItem(storageKey, JSON.stringify(data)); }
+  try { preferences.write(data); }
   catch { $('accessHint').textContent = '浏览器无法保存设置，本次仍可使用。'; }
 }
 
 // 首次升级把旧草稿和密钥带入页面，持久保存需要再次主动选择。
-const hasLegacy = !!(load('tts_config').apiKey || load('tts_form').inputText);
-const previous = Object.keys(settings).length ? {} : load('tts_config');
-const previousForm = Object.keys(settings).length ? {} : load('tts_form');
-$('legacy').hidden = !hasLegacy;
+const oldConfig = preferences.read('tts_config') ?? {};
+const oldForm = preferences.read('tts_form') ?? {};
+const previous = saved ? {} : oldConfig;
+const previousForm = saved ? {} : oldForm;
+$('legacy').hidden = !(oldConfig.apiKey || oldForm.inputText);
 $('baseUrl').value = settings.baseUrl || previous.baseUrl || location.origin;
 $('apiKey').value = settings.apiKey ?? previous.apiKey ?? '';
 input.value = settings.text ?? previousForm.inputText ?? '';
@@ -57,10 +59,11 @@ $('baseUrl').oninput = () => {
   $('rememberKey').checked = false;
   accessHint();
 };
-$('forget').onclick = () => {
-  if (!confirm('将清除本机的密钥、草稿和收藏，并重新加载页面。确定继续吗？')) return;
+$('forget').onclick = async () => {
+  if (!confirm('将清除本机的密钥、草稿、收藏和本机历史（含音频），并重新加载页面。确定继续吗？')) return;
   try {
-    for (const key of [storageKey, 'tts_config', 'tts_form']) localStorage.removeItem(key);
+    preferences.clear();
+    if (window.indexedDB) await library.clear();
     location.reload();
   } catch { status('无法访问浏览器存储', 'error'); }
 };
@@ -98,6 +101,11 @@ function voiceId() {
   return $('voice').value === 'custom' ? $('custom').value.trim() : $('voice').value;
 }
 
+function styleList(id) {
+  const name = /^zh-CN-(\w+)Neural$/.exec(id)?.[1];
+  return ['general', ...(Object.hasOwn(styles, name) ? styles[name].split(' ') : [])];
+}
+
 function updateVoice(reset = true) {
   const id = voiceId();
   $('custom').hidden = $('voice').value !== 'custom';
@@ -106,12 +114,12 @@ function updateVoice(reset = true) {
   $('favorite').setAttribute('aria-pressed', String(favorites.has(id)));
   if (!reset) return;
   const name = /^zh-CN-(\w+)Neural$/.exec(id)?.[1];
-  const list = Object.hasOwn(styles, name) ? styles[name] : '';
+  const list = styleList(id);
   const roles = name === 'Yunxi' ? ['Boy', 'Narrator', 'YoungAdultMale'] :
     ['Xiaomo', 'Yunye'].includes(name) ? Object.keys(labels).filter(k => /^[A-Z]/.test(k) && k !== 'Narrator') : [];
-  $('expression').hidden = !list;
+  $('expression').hidden = list.length === 1;
   $('roleGroup').hidden = !roles.length;
-  $('style').replaceChildren(...['general', ...list.split(' ').filter(Boolean)].map(v => new Option(labels[v], v)));
+  $('style').replaceChildren(...list.map(v => new Option(labels[v], v)));
   $('role').replaceChildren(...['', ...roles].map(v => new Option(labels[v], v)));
   updateStyle();
 }
@@ -171,24 +179,35 @@ for (const name of fields) {
   else if (el.tagName !== 'SELECT' || [...el.options].some(o => o.value === value)) el.value = value;
 }
 updateStyle();
-function draft(text) {
-  if ($('raw').checked) return text.trim();
+$('dictionary').value = settings.dictionary || '';
+function makeDraft() {
+  if ($('raw').checked) return text => text.trim();
+  const pronounce = pronunciationRules($('dictionary').value);
   const options = {};
   for (const key of Object.keys(CLEANING)) {
     options[key] = key === 'custom_keywords' ? $(key).value : $(key).checked;
   }
-  return cleanText(text, options);
+  return text => pronounce(cleanText(text, options));
 }
 
 function updateForm() {
   for (const el of document.querySelectorAll('output')) el.value = Number($(el.htmlFor[0]).value).toFixed(2);
   $('cleaning').disabled = $('raw').checked;
   $('count').textContent = input.value.length.toLocaleString() + ' 字符';
-  if (!$('previewText').hidden) $('previewText').textContent = draft(input.value) || '暂无可朗读的内容';
+  $('dictionary').disabled = $('raw').checked;
+  if (inBook) updateBook();
+  if (!$('previewText').hidden) {
+    try {
+      $('previewText').textContent = (inBook ? bookPreview() : makeDraft()(input.value)) || '暂无可朗读的内容';
+    } catch (err) { $('previewText').textContent = err.message; }
+  }
 }
 updateForm();
-document.addEventListener('input', () => { updateForm(); save(); });
-document.addEventListener('change', save);
+$('editor').addEventListener('input', () => { updateForm(); save(); });
+// 文本框失焦产生的 change 会在 click 前销毁刚按下的分段按钮。
+$('editor').addEventListener('change', event => {
+  if (event.target.tagName === 'SELECT') { updateForm(); save(); }
+});
 $('preview').onclick = () => {
   $('previewText').hidden = !$('previewText').hidden;
   $('preview').setAttribute('aria-expanded', String(!$('previewText').hidden));
@@ -282,6 +301,35 @@ function batches(text) {
   return result;
 }
 
+function rawSpeech() {
+  // 本地已清理，旧版服务只认识 cleaning_options。
+  return { raw: true, cleaning_options: Object.fromEntries(
+    Object.keys(CLEANING).map(k => [k, k === 'custom_keywords' ? '' : false])) };
+}
+
+function speechParams() {
+  const voice = voiceId();
+  if (!voice) throw new Error('请输入音色 ID');
+  return {
+    voice, speed: Number($('speed').value), pitch: Number($('pitch').value),
+    style: $('style').value, role: $('role').value, style_degree: Number($('degree').value),
+    ...rawSpeech()
+  };
+}
+
+async function requestSpeech({ url, headers }, params, text, stream, signal) {
+  const res = await fetch(url, {
+    method: 'POST', headers, signal, redirect: 'error',
+    body: JSON.stringify({ ...params, input: text, stream })
+  });
+  if (!res.ok) {
+    if (res.status === 401) $('settings').open = true;
+    const data = await res.json().catch(() => null);
+    throw new Error(data?.error?.message || '请求失败，HTTP ' + res.status);
+  }
+  return res;
+}
+
 async function generate(stream, preview = false) {
   if (active) return;
   const job = new AbortController();
@@ -291,25 +339,19 @@ async function generate(stream, preview = false) {
     clearTimeout(timer);
     timer = setTimeout(() => { timedOut = true; job.abort(); }, 105000);
   };
-  const buttons = [$('standard'), $('stream'), $('listen')];
   try {
     const { url, headers } = apiConfig();
     const voice = voiceId();
-    if (!voice) throw new Error('请输入音色 ID');
     const selection = input.value.slice(input.selectionStart, input.selectionEnd);
     const sample = voice.startsWith('en-') ? 'Hello, this is a short preview of my voice.' : '你好，欢迎试听我的声音。今天的阳光很好，我们一起去散步吧。';
-    const text = draft(preview ? selection || sample : input.value);
+    const text = makeDraft()(preview ? selection || sample : input.value);
     if (!text) throw new Error('没有可朗读的内容，请检查输入和清理选项');
     const parts = batches(text);
-    const params = {
-      voice, speed: Number($('speed').value), pitch: Number($('pitch').value),
-      style: $('style').value, role: $('role').value, style_degree: Number($('degree').value),
-      // 本地已清理，旧版服务只认识 cleaning_options。
-      raw: true,
-      cleaning_options: Object.fromEntries(Object.keys(CLEANING).map(k => [k, k === 'custom_keywords' ? '' : false]))
-    };
+    const params = speechParams();
+    const snapshot = { source: input.value, form: formValues(true) };
+    if (inBook) stopReading();
     active = job;
-    buttons.forEach(b => b.disabled = true);
+    busy(true);
     $('stop').hidden = false;
     $('progress').hidden = parts.length === 1;
     $('progress').max = parts.length;
@@ -329,15 +371,7 @@ async function generate(stream, preview = false) {
       const prefix = preview ? '正在试听' : live ? '正在流式生成' : stream ? '已切换为普通生成' : '正在生成';
       status(prefix + (parts.length > 1 ? ' · 第 ' + (i + 1) + ' / ' + parts.length + ' 批' : '') + '…');
       resetTimeout();
-      const res = await fetch(url, {
-        method: 'POST', headers, signal, redirect: 'error',
-        body: JSON.stringify({ ...params, input: part, stream: !!live })
-      });
-      if (!res.ok) {
-        if (res.status === 401) $('settings').open = true;
-        const data = await res.json().catch(() => null);
-        throw new Error(data?.error?.message || '请求失败，HTTP ' + res.status);
-      }
+      const res = await requestSpeech({ url, headers }, params, part, !!live, signal);
       const reader = res.body.getReader();
       const before = audio.length;
       while (true) {
@@ -363,9 +397,12 @@ async function generate(stream, preview = false) {
     if (live) {
       try { live.end(); } catch { live = null; }
     }
-    const blobUrl = URL.createObjectURL(new Blob(audio, { type: 'audio/mpeg' }));
+    const blob = new Blob(audio, { type: 'audio/mpeg' });
+    const blobUrl = URL.createObjectURL(blob);
     if (preview) previewAudio = blobUrl;
     else {
+      quickRecord = { ...snapshot, blob };
+      $('quickSave').hidden = false;
       if (lastAudio) URL.revokeObjectURL(lastAudio);
       lastAudio = blobUrl;
       $('download').href = blobUrl;
@@ -386,7 +423,7 @@ async function generate(stream, preview = false) {
     clearTimeout(timer);
     job.abort();
     active = null;
-    buttons.forEach(b => b.disabled = false);
+    busy(false);
     $('stop').hidden = $('progress').hidden = true;
   }
 }
